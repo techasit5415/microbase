@@ -19,6 +19,7 @@ import (
 	"github.com/techasit5415/microbase/internal/cache"
 	"github.com/techasit5415/microbase/internal/config"
 	"github.com/techasit5415/microbase/internal/database"
+	"github.com/techasit5415/microbase/internal/middlewares"
 	"github.com/techasit5415/microbase/internal/routes"
 	"github.com/techasit5415/microbase/internal/services"
 )
@@ -268,7 +269,7 @@ func runServe(args []string) {
 	if cfg.Dev {
 		logLevel = slog.LevelDebug
 	}
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel}))
+	logger := slog.New(middlewares.NewPrettyLogHandler(os.Stdout, logLevel))
 	slog.SetDefault(logger)
 
 	if firstRunErr != nil {
@@ -323,15 +324,12 @@ func runServe(args []string) {
 	cacheStore := cache.NewSwitchableStore(cache.NewStore(ctx, redisURL))
 	defer cacheStore.Close()
 
+	var setupOTP string
 	if pool != nil && !cfg.DisableAdminUI {
 		var superCount int64
 		if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM _superusers`).Scan(&superCount); err == nil && superCount == 0 {
 			if otp, err := services.GenerateSetupOTP(ctx, cacheStore); err == nil {
-				slog.Info("FIRST-TIME SUPERUSER SETUP",
-					"otp", otp,
-					"expires_in", "5m",
-					"url", fmt.Sprintf("http://localhost:%s/_/", cfg.Port),
-				)
+				setupOTP = otp
 			}
 		}
 	}
@@ -364,11 +362,7 @@ func runServe(args []string) {
 	}
 
 	go func() {
-		slog.Info("microbase server started",
-			"version", config.Version,
-			"url", fmt.Sprintf("http://%s:%s", displayHost, cfg.Port),
-			"admin", adminDisplay,
-		)
+		printStartupBanner(config.Version, fmt.Sprintf("http://%s:%s", displayHost, cfg.Port), adminDisplay, cfg.ConfigPath, setupOTP)
 		if err := e.Start(addr); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("server error", "error", err)
 			os.Exit(1)
@@ -387,4 +381,39 @@ func runServe(args []string) {
 		slog.Error("graceful shutdown failed", "error", err)
 	}
 	slog.Info("microbase stopped cleanly")
+}
+
+func printStartupBanner(version, apiURL, adminURL, configPath, setupOTP string) {
+	noColor := strings.TrimSpace(os.Getenv("NO_COLOR")) != ""
+	c := func(code, text string) string {
+		if noColor {
+			return text
+		}
+		return code + text + "\033[0m"
+	}
+
+	fmt.Println()
+	fmt.Printf("  %s %s\n", c("\033[1;36m", "Microbase"), c("\033[2m", version))
+	fmt.Printf("  ├─ API      : %s\n", c("\033[32m", apiURL))
+	fmt.Printf("  ├─ Admin UI : %s\n", c("\033[32m", adminURL))
+	if configPath != "" {
+		fmt.Printf("  └─ Config   : %s\n", c("\033[2m", configPath))
+	} else {
+		fmt.Printf("  └─ Config   : %s\n", c("\033[2m", "environment variables"))
+	}
+
+	if setupOTP != "" {
+		grouped := setupOTP
+		if len(setupOTP) == 8 {
+			grouped = setupOTP[:4] + " " + setupOTP[4:]
+		}
+		fmt.Println()
+		fmt.Println(c("\033[1;33m", "  ┌──────────────────────────────────────────────────────────┐"))
+		fmt.Println(c("\033[1;33m", "  │  FIRST-TIME SUPERUSER SETUP  (expires in 5 minutes)      │"))
+		fmt.Println(c("\033[1;33m", "  │                                                          │"))
+		fmt.Printf("  %s  %-10s %s\n", c("\033[1;33m", "│"), "Open:", c("\033[1;36m", adminURL))
+		fmt.Printf("  %s  %-10s %s  %s\n", c("\033[1;33m", "│"), "Setup OTP:", c("\033[1;32m", grouped), c("\033[2m", "("+setupOTP+")"))
+		fmt.Println(c("\033[1;33m", "  └──────────────────────────────────────────────────────────┘"))
+	}
+	fmt.Println()
 }

@@ -90,7 +90,7 @@ func (h *AuthExtraController) sendEmailOrLog(ctx context.Context, to, subject, b
 		}
 	}
 	if !cfg.Enabled || cfg.Host == "" {
-		slog.Info("auth email (SMTP disabled; logged for dev)", "to", to, "subject", subject, "body", body)
+		fmt.Printf("\n  ┌─ [DEV MAIL / OTP] ───────────────────────────────────────\n  │ To      : %s\n  │ Subject : %s\n  │ Message : %s\n  └──────────────────────────────────────────────────────────\n\n", to, subject, body)
 		return
 	}
 	if cfg.Port == 0 {
