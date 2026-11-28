@@ -79,6 +79,7 @@ type UpdateApplyResult struct {
 	BinarySize      int      `json:"binary_size"`
 	ExecutablePath  string   `json:"executable_path,omitempty"`
 	Writable        bool     `json:"writable"`
+	Restarting      bool     `json:"restarting,omitempty"`
 	Steps           []string `json:"steps"`
 }
 

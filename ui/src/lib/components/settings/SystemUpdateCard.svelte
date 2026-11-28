@@ -39,12 +39,14 @@
 		binary_size: number;
 		executable_path?: string;
 		writable: boolean;
+		restarting?: boolean;
 		steps: string[];
 	}
 
 	let checking = $state(false);
 	let runningDry = $state(false);
 	let applying = $state(false);
+	let restarting = $state(false);
 	let targetTag = $state('');
 	let checkInfo = $state<UpdateCheckResult | null>(null);
 	let lastResult = $state<UpdateApplyResult | null>(null);
@@ -86,12 +88,36 @@
 		}
 	}
 
+	async function waitForRestartAndReload(expectedVersion: string) {
+		restarting = true;
+		await new Promise((r) => setTimeout(r, 1200));
+		for (let i = 0; i < 30; i++) {
+			try {
+				const res = await fetch('/health', { cache: 'no-store' });
+				if (res.ok) {
+					const json = await res.json();
+					const ver = json?.data?.version || json?.version || '';
+					if (!expectedVersion || ver === expectedVersion || i >= 4) {
+						toast.success(`Microbase ${ver || expectedVersion} is back online!`);
+						window.location.reload();
+						return;
+					}
+				}
+			} catch {
+				// Server is mid-restart; keep polling
+			}
+			await new Promise((r) => setTimeout(r, 1000));
+		}
+		restarting = false;
+		toast.error('Server is taking longer than expected to come back — refresh the page manually.');
+	}
+
 	async function applyUpdate() {
 		const target = targetTag.trim() || checkInfo?.latest_version || 'latest';
 		const ok = await confirmAction({
 			title: `Update Microbase to ${target}?`,
 			description:
-				'Microbase will download the release archive, verify its SHA-256 checksum against checksums.txt, and atomically replace the server binary. You will need to restart Microbase to activate the new version.',
+				'Microbase will download the release archive, verify its SHA-256 checksum against checksums.txt, atomically replace the server binary, and automatically restart.',
 			confirmLabel: 'Update Now'
 		});
 		if (!ok) return;
@@ -106,7 +132,12 @@
 			});
 			lastResult = res;
 			if (res.updated) {
-				toast.success(`Updated binary to ${res.target_version} — restart Microbase to apply`);
+				if (res.restarting) {
+					toast.success(`Updated to ${res.target_version} — restarting server...`);
+					void waitForRestartAndReload(res.target_version);
+				} else {
+					toast.success(`Updated binary to ${res.target_version} — restart Microbase to apply`);
+				}
 			} else {
 				toast.success('Already up to date');
 			}
@@ -129,7 +160,12 @@
 			<div class="flex min-h-[24px] flex-wrap items-center gap-2">
 				<ArrowUpCircle class="h-4 w-4 shrink-0 text-muted-foreground" />
 				<h2 class="text-base font-semibold text-foreground">System Update</h2>
-				{#if checking}
+				{#if restarting}
+					<span class="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-600 dark:text-amber-400">
+						<Loader2 class="h-3 w-3 animate-spin" />
+						Restarting server...
+					</span>
+				{:else if checking}
 					<span class="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
 						<Loader2 class="h-3 w-3 animate-spin" />
 						Checking...
@@ -249,11 +285,11 @@
 		<button
 			type="button"
 			onclick={applyUpdate}
-			disabled={checking || runningDry || applying || (checkInfo !== null && !checkInfo.writable) || (checkInfo !== null && !checkInfo.update_available && !targetTag.trim())}
+			disabled={checking || runningDry || applying || restarting || (checkInfo !== null && !checkInfo.writable) || (checkInfo !== null && !checkInfo.update_available && !targetTag.trim())}
 			class="inline-flex min-w-[122px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md bg-foreground px-3.5 py-1.5 text-xs font-semibold text-background transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
 		>
 			<ArrowUpCircle class="h-3.5 w-3.5 shrink-0" />
-			<span>{applying ? 'Updating...' : 'Update Now'}</span>
+			<span>{restarting ? 'Restarting...' : applying ? 'Updating...' : 'Update Now'}</span>
 		</button>
 	</div>
 

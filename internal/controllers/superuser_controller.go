@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/labstack/echo/v4"
 	"github.com/techasit5415/microbase/internal/middlewares"
@@ -44,7 +45,8 @@ func setAdminSessionCookie(c echo.Context, token string) {
 		HttpOnly: true,
 		Secure:   isHTTPSRequest(c),
 		SameSite: http.SameSiteStrictMode,
-		MaxAge:   86400,
+		MaxAge:   86400, // 1 day (24h), matching superuser JWT TTL
+		Expires:  time.Now().Add(24 * time.Hour),
 	})
 }
 

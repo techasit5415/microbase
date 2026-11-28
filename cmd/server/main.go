@@ -369,14 +369,40 @@ func runServe(args []string) {
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
-	<-quit
+	restartCh := make(chan struct{}, 1)
+	services.SetRestartHandler(func() {
+		select {
+		case restartCh <- struct{}{}:
+		default:
+		}
+	})
 
-	slog.Info("shutting down microbase...")
+	shouldRestart := false
+	select {
+	case <-quit:
+		slog.Info("shutting down microbase...")
+	case <-restartCh:
+		shouldRestart = true
+		slog.Info("restarting microbase with updated binary...")
+	}
+
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	if err := e.Shutdown(shutdownCtx); err != nil {
 		slog.Error("graceful shutdown failed", "error", err)
+	}
+	if pool != nil {
+		pool.Close()
+	}
+	cacheStore.Close()
+
+	if shouldRestart {
+		if err := services.RestartSelf(); err != nil {
+			slog.Error("self-restart failed; please restart microbase manually", "error", err)
+			os.Exit(1)
+		}
+		return
 	}
 	slog.Info("microbase stopped cleanly")
 }
