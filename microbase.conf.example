@@ -1,0 +1,68 @@
+# ==============================================================================
+# Microbase Configuration (microbase.conf.example)
+#
+# Recommended production locations:
+#   Linux / macOS: /etc/microbase/microbase.conf
+#     sudo microbase init-config
+#     sudo chown root:microbase /etc/microbase/microbase.conf
+#     sudo chmod 640 /etc/microbase/microbase.conf
+#   Windows:       %ProgramData%\microbase\microbase.conf
+#     microbase.exe init-config
+#
+# Lookup order: --config/-c -> ./microbase.conf -> ./.env -> system path
+# OS environment variables always override file values (Docker / Kubernetes).
+# ==============================================================================
+
+# --- Database (Required) ---
+DATABASE_URL=postgres://microbase:microbase@localhost:5432/microbase?sslmode=disable
+
+# --- Security (Required in production; auto-generated on first run) ---
+# Generate with: openssl rand -hex 32
+JWT_SECRET=
+ENCRYPTION_KEY=
+
+# --- Server ---
+HOST=0.0.0.0
+PORT=3000
+CORS_ORIGINS=
+DISABLE_ADMIN_UI=false
+DEV=false
+ALLOW_PRIVATE_WEBHOOKS=false
+
+# --- Optional Redis Cache (when set here, kept out of PostgreSQL & read-only in Admin UI) ---
+# REDIS_URL=redis://:password@127.0.0.1:6379/0
+
+# --- Optional S3 / R2 / MinIO Storage (when set here, kept out of PostgreSQL & read-only in Admin UI) ---
+# S3_ENABLED=true
+# S3_ENDPOINT=https://s3.example.com
+# S3_BUCKET=microbase
+# S3_REGION=auto
+# S3_ACCESS_KEY=
+# S3_SECRET_KEY=
+# S3_FORCE_PATH_STYLE=true
+
+# --- Optional SMTP Mail (when set here, kept out of PostgreSQL & read-only in Admin UI) ---
+# SMTP_ENABLED=true
+# SMTP_HOST=smtp.example.com
+# SMTP_PORT=587
+# SMTP_USERNAME=
+# SMTP_PASSWORD=
+# SMTP_SENDER_NAME=Microbase
+# SMTP_SENDER_ADDRESS=noreply@example.com
+
+# --- Optional OAuth2 / OIDC Credentials (when set here, kept out of PostgreSQL) ---
+# OAUTH_GOOGLE_CLIENT_ID=
+# OAUTH_GOOGLE_CLIENT_SECRET=
+# OAUTH_DISCORD_CLIENT_ID=
+# OAUTH_DISCORD_CLIENT_SECRET=
+# OAUTH_OIDC_CLIENT_ID=
+# OAUTH_OIDC_CLIENT_SECRET=
+# OAUTH_OIDC_ISSUER_URL=
+# OAUTH_SCIKMITL_CLIENT_ID=
+# OAUTH_SCIKMITL_CLIENT_SECRET=
+# OAUTH_SCIKMITL_PROFILE_API_KEY=
+
+# --- Optional Directories ---
+DATA_DIR=./storage
+HOOKS_DIR=./mb_hooks
+MIGRATIONS_DIR=./mb_migrations

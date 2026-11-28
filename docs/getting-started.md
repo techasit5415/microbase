@@ -183,7 +183,7 @@ cd ..
 
 # 2. Compile a static Go binary with embedded UI (atomic swap avoids "text file busy")
 CGO_ENABLED=0 go build -trimpath \
-  -ldflags="-s -w -X github.com/techasit5415/microbase/internal/config.Version=v0.12.12" \
+  -ldflags="-s -w -X github.com/techasit5415/microbase/internal/config.Version=v0.12.13" \
   -o microbase.new ./cmd/server && mv -f microbase.new microbase
 
 # 3. Start Microbase
@@ -225,9 +225,10 @@ After=network.target postgresql.service
 [Service]
 Type=simple
 User=microbase
-WorkingDirectory=/opt/microbase
-EnvironmentFile=/opt/microbase/.env
-ExecStart=/opt/microbase/microbase
+Group=microbase
+WorkingDirectory=/var/lib/microbase
+EnvironmentFile=/etc/microbase/microbase.conf
+ExecStart=/usr/local/bin/microbase --config /etc/microbase/microbase.conf
 Restart=always
 RestartSec=3
 LimitNOFILE=65535
@@ -290,7 +291,7 @@ api.example.com {
 
 Before exposing Microbase to the public internet:
 - **HTTPS / TLS**: Always terminate TLS at Nginx, Caddy, or Cloudflare and pass `X-Forwarded-Proto: https` (enable **Trusted Proxy** in **Settings → Application** so `Secure` flags on the `HttpOnly` admin cookie and real client IP rate limiting work accurately).
-- **Strong Secrets**: Set `JWT_SECRET` (≥ 32 random chars, e.g. `openssl rand -hex 32`) and `ENCRYPTION_KEY` (AES-256-GCM key for encrypting SMTP, S3, Redis, OAuth, and Webhook secrets at rest in PostgreSQL).
+- **Strong Secrets & `microbase.conf`**: On first run (when no config file exists), Microbase auto-creates `/etc/microbase/microbase.conf` on Linux/macOS (or `%ProgramData%\microbase\microbase.conf` on Windows, falling back to `./microbase.conf` if `/etc` is not writable) with freshly generated 64-hex `JWT_SECRET` and `ENCRYPTION_KEY`. On Linux, lock permissions with `sudo chown root:microbase /etc/microbase/microbase.conf && sudo chmod 640 /etc/microbase/microbase.conf` (or run `sudo microbase init-config`). Defining `S3_*`, `SMTP_*`, `REDIS_URL`, or `OAUTH_*` in `microbase.conf` keeps all secrets out of PostgreSQL and locks those settings as `managed_by_config` (`409 CONFIG_MANAGED`) in the Admin UI.
 - **Strict CORS & OAuth Origins**: Set `CORS_ORIGINS=https://app.example.com` (also enforced as the OAuth `redirect_to` allowlist) and configure `AppURL` in **Settings → Application**.
 - **Admin UI Sessions**: `/_/` authenticates via an `HttpOnly; SameSite=Strict` cookie (`mb_admin_token`) + `X-Requested-With: Microbase` CSRF header (no Superuser JWT stored in `localStorage`).
 - **Automated CVE Scanning**: GitHub Actions workflow `.github/workflows/security.yml` runs `govulncheck ./...` and `npm audit --audit-level=high` on every push, PR, and weekly schedule.

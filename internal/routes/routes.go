@@ -88,6 +88,7 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 		authService := services.NewAuthService(pool, cfg.JWTSecret)
 		superService := services.NewSuperuserService(pool, authService, cacheStore)
 		oauthService := services.NewOAuthService(pool, cacheStore, authService)
+		oauthService.SetConfig(cfg)
 
 		colCtrl := controllers.NewCollectionController(colService)
 		schemaCtrl := controllers.NewSchemaController(colService)
@@ -95,19 +96,32 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 		colAuthCtrl := controllers.NewCollectionAuthController(pool, colService, authService)
 		authCtrl := controllers.NewAuthController(authService, colService)
 		authExtraCtrl := controllers.NewAuthExtraController(pool, authService, cacheStore)
+		authExtraCtrl.SetConfig(cfg)
 		superCtrl := controllers.NewSuperuserController(superService)
 		oauthCtrl := controllers.NewOAuthController(oauthService)
 		realtimeCtrl := controllers.NewRealtimeController(hub, recService, colService)
 		var savedS3 *storage.S3Config
-		var rawS3 string
-		if err := pool.QueryRow(context.Background(), `SELECT value FROM _settings WHERE key = 's3_config'`).Scan(&rawS3); err == nil && rawS3 != "" {
-			var s3Cfg storage.S3Config
-			if json.Unmarshal([]byte(rawS3), &s3Cfg) == nil {
-				if dec, decErr := services.DecryptSecret(s3Cfg.SecretKey); decErr != nil {
-					slog.Error("failed to decrypt saved s3 secret_key", "error", decErr)
-				} else {
-					s3Cfg.SecretKey = dec
-					savedS3 = &s3Cfg
+		if cfg != nil && cfg.S3.Managed {
+			savedS3 = &storage.S3Config{
+				Enabled:        cfg.S3.Enabled,
+				Endpoint:       cfg.S3.Endpoint,
+				Bucket:         cfg.S3.Bucket,
+				Region:         cfg.S3.Region,
+				AccessKey:      cfg.S3.AccessKey,
+				SecretKey:      cfg.S3.SecretKey,
+				ForcePathStyle: cfg.S3.ForcePathStyle,
+			}
+		} else {
+			var rawS3 string
+			if err := pool.QueryRow(context.Background(), `SELECT value FROM _settings WHERE key = 's3_config'`).Scan(&rawS3); err == nil && rawS3 != "" {
+				var s3Cfg storage.S3Config
+				if json.Unmarshal([]byte(rawS3), &s3Cfg) == nil {
+					if dec, decErr := services.DecryptSecret(s3Cfg.SecretKey); decErr != nil {
+						slog.Error("failed to decrypt saved s3 secret_key", "error", decErr)
+					} else {
+						s3Cfg.SecretKey = dec
+						savedS3 = &s3Cfg
+					}
 				}
 			}
 		}
@@ -121,8 +135,10 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 		webhookCtrl := controllers.NewWebhookController(webhookService)
 		openapiCtrl := controllers.NewOpenAPIController(colService)
 		settingsCtrl := controllers.NewSettingsController(pool, cacheStore, fileStorage)
+		settingsCtrl.SetConfig(cfg)
 		toolsCtrl := controllers.NewAdminToolsController(pool)
 		opsCtrl := controllers.NewOpsController(pool, "./backups")
+		opsCtrl.SetConfig(cfg)
 		opsCtrl.SetOnRestore(func(ctx context.Context) {
 			if cacheStore != nil {
 				_ = cacheStore.Flush(ctx)

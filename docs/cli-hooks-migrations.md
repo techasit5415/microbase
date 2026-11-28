@@ -7,7 +7,8 @@ microbase [command] [flags]
 ```
 
 ### Commands
-- `microbase serve` *(default)* — Start the Microbase HTTP server.
+- `microbase serve` *(default)* — Start the Microbase HTTP server (auto-creates `microbase.conf` with random `JWT_SECRET` & `ENCRYPTION_KEY` on first run if no config file exists).
+- `microbase init-config [--path <file>] [--force]` — Generate `microbase.conf` (mode `0600`) at `/etc/microbase/microbase.conf` (Linux/macOS) or `%ProgramData%\microbase\microbase.conf` (Windows).
 - `microbase update [--check] [--to <tag>]` *(or `--update`)* — Check or self-update the binary from GitHub Releases with **mandatory fail-closed SHA-256 verification** (`checksums.txt`), 256 MB archive/binary cap, and atomic swap.
 - `microbase superuser upsert <email> <password>` — Create or reset a superuser account directly from the CLI.
 - `microbase migrate <up|down|status|create <name>|snapshot>` — File-based PostgreSQL & schema migrations.
@@ -17,7 +18,8 @@ microbase [command] [flags]
 | Flag | Env Var | Default | Description |
 |---|---|---|---|
 | `-v, --version` | — | — | Print version and exit |
-| `-e, --env <path>` | — | `.env` | Load a specific `.env` file |
+| `-c, --config <path>` | — | auto | Path to `microbase.conf` / `.env` (lookup: `./microbase.conf` → `./.env` → system path) |
+| `-e, --env <path>` | — | — | Alias for `--config` |
 | `--db <url>` | `DATABASE_URL` | — | Override PostgreSQL connection URL |
 | `--dir <path>` | `DATA_DIR` | `./storage` | Local storage directory |
 | `--http <addr>` | — | `0.0.0.0:3000` | Listen address (`host:port`) |

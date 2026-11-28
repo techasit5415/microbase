@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/techasit5415/microbase/internal/cache"
+	"github.com/techasit5415/microbase/internal/config"
 	"github.com/techasit5415/microbase/internal/models"
 	"github.com/techasit5415/microbase/internal/oauth"
 )
@@ -79,11 +80,59 @@ type OAuthService struct {
 	pool  *pgxpool.Pool
 	cache cache.CacheStore
 	auth  *AuthService
+	cfg   *config.Config
 }
 
 // NewOAuthService constructs an OAuthService.
 func NewOAuthService(pool *pgxpool.Pool, c cache.CacheStore, authSvc *AuthService) *OAuthService {
 	return &OAuthService{pool: pool, cache: c, auth: authSvc}
+}
+
+func (s *OAuthService) SetConfig(cfg *config.Config) {
+	s.cfg = cfg
+}
+
+func (s *OAuthService) applyOAuthOverride(p *oauth.ProviderConfig, includeSecrets bool) {
+	if s.cfg == nil || p == nil {
+		return
+	}
+	ov, ok := s.cfg.OAuthOverrides[p.Name]
+	if !ok || !ov.Managed {
+		return
+	}
+	if ov.Enabled != nil {
+		p.Enabled = *ov.Enabled
+	}
+	if ov.ClientID != "" {
+		p.ClientID = ov.ClientID
+	}
+	if ov.ClientSecret != "" {
+		p.HasSecret = true
+		if includeSecrets {
+			p.ClientSecret = ov.ClientSecret
+		}
+	}
+	if ov.IssuerURL != "" {
+		p.IssuerURL = ov.IssuerURL
+	}
+	if ov.AuthURL != "" {
+		p.AuthURL = ov.AuthURL
+	}
+	if ov.TokenURL != "" {
+		p.TokenURL = ov.TokenURL
+	}
+	if ov.UserInfoURL != "" {
+		p.UserInfoURL = ov.UserInfoURL
+	}
+	if ov.ProfileAPIURL != "" {
+		p.ProfileAPIURL = ov.ProfileAPIURL
+	}
+	if ov.ProfileAPIKey != "" {
+		p.HasAPIKey = true
+		if includeSecrets {
+			p.ProfileAPIKey = ov.ProfileAPIKey
+		}
+	}
 }
 
 // ListProviders returns all OAuth2/OIDC provider configurations with secrets masked.
@@ -110,6 +159,7 @@ func (s *OAuthService) ListProviders(ctx context.Context) ([]oauth.ProviderConfi
 		p.HasAPIKey = apiKey != ""
 		_ = json.Unmarshal(rawMap, &p.FieldMapping)
 		_ = json.Unmarshal(rawAllowed, &p.AllowedClaims)
+		s.applyOAuthOverride(&p, false)
 		list = append(list, p)
 	}
 	return list, rows.Err()
@@ -384,6 +434,7 @@ func (s *OAuthService) getProviderConfig(ctx context.Context, name string) (*oau
 	p.HasAPIKey = p.ProfileAPIKey != ""
 	_ = json.Unmarshal(rawMap, &p.FieldMapping)
 	_ = json.Unmarshal(rawAllowed, &p.AllowedClaims)
+	s.applyOAuthOverride(&p, true)
 	return &p, nil
 }
 

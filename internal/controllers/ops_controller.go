@@ -19,6 +19,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
+	"github.com/techasit5415/microbase/internal/config"
 	"github.com/techasit5415/microbase/internal/middlewares"
 	"github.com/techasit5415/microbase/internal/response"
 	"github.com/techasit5415/microbase/internal/services"
@@ -41,6 +42,11 @@ type OpsController struct {
 	databaseURL     string // active pool DSN used for pg_dump / psql
 	configuredDBURL string // latest DSN saved to .env (may differ until restart)
 	onRestore       func(ctx context.Context)
+	cfg             *config.Config
+}
+
+func (h *OpsController) SetConfig(cfg *config.Config) {
+	h.cfg = cfg
 }
 
 func NewOpsController(pool *pgxpool.Pool, backupDir string) *OpsController {
@@ -60,6 +66,17 @@ func (h *OpsController) SetOnRestore(fn func(ctx context.Context)) {
 }
 
 func (h *OpsController) loadMailConfig(ctx context.Context) MailConfig {
+	if h.cfg != nil && h.cfg.SMTP.Managed {
+		return MailConfig{
+			Enabled:       h.cfg.SMTP.Enabled,
+			Host:          h.cfg.SMTP.Host,
+			Port:          h.cfg.SMTP.Port,
+			Username:      h.cfg.SMTP.Username,
+			Password:      h.cfg.SMTP.Password,
+			SenderName:    h.cfg.SMTP.SenderName,
+			SenderAddress: h.cfg.SMTP.SenderAddress,
+		}
+	}
 	var raw string
 	_ = h.pool.QueryRow(ctx, `SELECT value FROM _settings WHERE key = 'mail_config'`).Scan(&raw)
 	var cfg MailConfig
@@ -81,18 +98,22 @@ func (h *OpsController) loadMailConfig(ctx context.Context) MailConfig {
 func (h *OpsController) GetMail(c echo.Context) error {
 	cfg := h.loadMailConfig(c.Request().Context())
 	return response.OK(c, map[string]any{
-		"enabled":        cfg.Enabled,
-		"host":           cfg.Host,
-		"port":           cfg.Port,
-		"username":       cfg.Username,
-		"has_password":   cfg.Password != "",
-		"sender_name":    cfg.SenderName,
-		"sender_address": cfg.SenderAddress,
+		"enabled":           cfg.Enabled,
+		"host":              cfg.Host,
+		"port":              cfg.Port,
+		"username":          cfg.Username,
+		"has_password":      cfg.Password != "",
+		"sender_name":       cfg.SenderName,
+		"sender_address":    cfg.SenderAddress,
+		"managed_by_config": h.cfg != nil && h.cfg.SMTP.Managed,
 	})
 }
 
 // UpdateMail handles PUT /api/settings/mail.
 func (h *OpsController) UpdateMail(c echo.Context) error {
+	if h.cfg != nil && h.cfg.SMTP.Managed {
+		return response.Error(c, http.StatusConflict, "CONFIG_MANAGED", "SMTP mail is managed via microbase.conf / SMTP_* environment variables and cannot be modified from the Admin UI")
+	}
 	var req MailConfig
 	if err := c.Bind(&req); err != nil {
 		return response.Error(c, http.StatusBadRequest, "INVALID_JSON", "invalid request body")
@@ -789,13 +810,14 @@ func (h *OpsController) GetDatabase(c echo.Context) error {
 	var pgVersion string
 	_ = h.pool.QueryRow(c.Request().Context(), `SELECT version()`).Scan(&pgVersion)
 	return response.OK(c, map[string]any{
-		"host":         host,
-		"port":         port,
-		"user":         user,
-		"has_password": pass != "",
-		"database":     dbName,
-		"sslmode":      ssl,
-		"version":      pgVersion,
+		"host":              host,
+		"port":              port,
+		"user":              user,
+		"has_password":      pass != "",
+		"database":          dbName,
+		"sslmode":           ssl,
+		"version":           pgVersion,
+		"managed_by_config": h.cfg != nil && h.cfg.DBManagedByConfig,
 	})
 }
 
@@ -852,6 +874,9 @@ func (h *OpsController) UpdateDatabase(c echo.Context) error {
 	claims := middlewares.GetAuthClaims(c)
 	if claims == nil || claims.Role != "superuser" {
 		return response.Error(c, http.StatusForbidden, "FORBIDDEN", "only superusers can update database settings")
+	}
+	if h.cfg != nil && h.cfg.DBManagedByConfig {
+		return response.Error(c, http.StatusConflict, "CONFIG_MANAGED", "DATABASE_URL is managed via microbase.conf and cannot be overwritten via the HTTP API")
 	}
 	var req dbConnRequest
 	if err := c.Bind(&req); err != nil || strings.TrimSpace(req.Host) == "" || strings.TrimSpace(req.Database) == "" {

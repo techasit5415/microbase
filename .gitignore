@@ -5,9 +5,10 @@ bin/
 *.exe
 *.out
 
-# Environment secrets (ห้าม push ขึ้น GitHub เด็ดขาด!)
+# Environment & config secrets (ห้าม push ขึ้น GitHub เด็ดขาด!)
 .env
 .env.local
+microbase.conf
 
 # Local uploaded files
 /storage/

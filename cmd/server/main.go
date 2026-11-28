@@ -31,6 +31,7 @@ Usage:
 
 Commands:
   serve                Start the Microbase HTTP server (default)
+  init-config          Generate microbase.conf (default: /etc/microbase/microbase.conf or %%ProgramData%%\microbase\microbase.conf)
   update               Check or self-update binary from GitHub Releases
   superuser upsert     Create or reset a superuser account from CLI
   migrate              Run file-based database migrations (up|down|status|create|snapshot)
@@ -39,7 +40,8 @@ Commands:
 Global / Serve Flags:
   -v, --version            Print version and exit
   -h, --help               Show this help message
-  -e, --env <path>         Path to .env file (default ".env")
+  -c, --config <path>      Path to microbase.conf / .env file (auto: ./microbase.conf -> ./.env -> system path)
+  -e, --env <path>         Alias for --config
       --db <url>           Override PostgreSQL DATABASE_URL
       --dir <path>         Data/storage directory (default "./storage")
       --dev                Enable verbose debug logging
@@ -88,6 +90,8 @@ func main() {
 	switch cmd {
 	case "serve":
 		runServe(cmdArgs)
+	case "init-config":
+		runInitConfigCLI(cmdArgs)
 	case "update":
 		fs := flag.NewFlagSet("update", flag.ExitOnError)
 		checkOnly := fs.Bool("check", false, "Only check for updates")
@@ -106,6 +110,20 @@ func main() {
 		printUsage()
 		os.Exit(1)
 	}
+}
+
+func runInitConfigCLI(args []string) {
+	fs := flag.NewFlagSet("init-config", flag.ExitOnError)
+	targetPath := fs.String("path", config.DefaultSystemConfigPath(), "Destination path for microbase.conf")
+	force := fs.Bool("force", false, "Overwrite existing config file")
+	_ = fs.Parse(args)
+
+	created, err := config.InitConfigFile(*targetPath, *force)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "init-config error: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("Created %s (mode 0600) with auto-generated JWT_SECRET and ENCRYPTION_KEY.\n", created)
 }
 
 func runSuperuserCLI(args []string) {
@@ -165,8 +183,10 @@ func runServe(args []string) {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	showVersion := fs.Bool("version", false, "Print version and exit")
 	showVersionShort := fs.Bool("v", false, "Print version and exit")
-	envFile := fs.String("env", "", "Path to .env file")
-	envFileShort := fs.String("e", "", "Path to .env file")
+	configFile := fs.String("config", "", "Path to microbase.conf / .env file")
+	configFileShort := fs.String("c", "", "Path to microbase.conf / .env file")
+	envFile := fs.String("env", "", "Alias for --config")
+	envFileShort := fs.String("e", "", "Alias for --config")
 	dbURL := fs.String("db", "", "Override DATABASE_URL")
 	dataDir := fs.String("dir", "", "Data/storage directory")
 	httpAddr := fs.String("http", "", "Listen address host:port")
@@ -185,10 +205,23 @@ func runServe(args []string) {
 		return
 	}
 
-	envPath := *envFile
+	envPath := *configFile
+	if envPath == "" {
+		envPath = *configFileShort
+	}
+	if envPath == "" {
+		envPath = *envFile
+	}
 	if envPath == "" {
 		envPath = *envFileShort
 	}
+	if envPath != "" {
+		if _, statErr := os.Stat(envPath); statErr != nil {
+			fmt.Fprintf(os.Stderr, "config file error (%s): %v\n", envPath, statErr)
+			os.Exit(1)
+		}
+	}
+	createdCfg, fallbackNote, firstRunErr := config.EnsureFirstRunConfig(envPath)
 	cfg := config.LoadFrom(envPath)
 	if *dbURL != "" {
 		cfg.DatabaseURL = *dbURL
@@ -238,6 +271,21 @@ func runServe(args []string) {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel}))
 	slog.SetDefault(logger)
 
+	if firstRunErr != nil {
+		slog.Warn("first-run config auto-create failed", "error", firstRunErr)
+	} else if createdCfg != "" {
+		slog.Info("created initial microbase.conf with generated JWT_SECRET and ENCRYPTION_KEY", "path", createdCfg)
+		if fallbackNote != "" {
+			slog.Warn(fallbackNote)
+		}
+	}
+	if cfg.ConfigPath != "" {
+		slog.Info("loaded configuration file", "path", cfg.ConfigPath)
+	}
+	if cfg.ConfigPermWarning != "" {
+		slog.Warn(cfg.ConfigPermWarning)
+	}
+
 	services.SetEncryptionKey(cfg.EncryptionKey)
 	if strings.TrimSpace(cfg.EncryptionKey) == "" {
 		slog.Warn("ENCRYPTION_KEY is not set; stored SMTP/S3/OAuth/Webhook/Redis secrets in PostgreSQL are not encrypted at rest")
@@ -257,12 +305,15 @@ func runServe(args []string) {
 		}
 		defer pool.Close()
 
-		var savedRedis string
-		if err := pool.QueryRow(ctx, `SELECT value FROM _settings WHERE key = 'redis_url'`).Scan(&savedRedis); err == nil && savedRedis != "" {
-			if dec, decErr := services.DecryptSecret(savedRedis); decErr != nil {
-				slog.Error("failed to decrypt saved redis_url", "error", decErr)
-			} else {
-				redisURL = dec
+		// Only load Redis URL from DB when not managed by microbase.conf / REDIS_URL env var.
+		if !cfg.RedisManagedByConfig {
+			var savedRedis string
+			if err := pool.QueryRow(ctx, `SELECT value FROM _settings WHERE key = 'redis_url'`).Scan(&savedRedis); err == nil && savedRedis != "" {
+				if dec, decErr := services.DecryptSecret(savedRedis); decErr != nil {
+					slog.Error("failed to decrypt saved redis_url", "error", decErr)
+				} else {
+					redisURL = dec
+				}
 			}
 		}
 	} else {

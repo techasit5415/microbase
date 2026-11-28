@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
 	"github.com/techasit5415/microbase/internal/cache"
+	"github.com/techasit5415/microbase/internal/config"
 	"github.com/techasit5415/microbase/internal/response"
 	"github.com/techasit5415/microbase/internal/services"
 	"github.com/techasit5415/microbase/internal/storage"
@@ -19,10 +20,15 @@ type SettingsController struct {
 	pool    *pgxpool.Pool
 	cache   *cache.SwitchableStore
 	storage *storage.SwitchableStorage
+	cfg     *config.Config
 }
 
 func NewSettingsController(pool *pgxpool.Pool, c *cache.SwitchableStore, st *storage.SwitchableStorage) *SettingsController {
 	return &SettingsController{pool: pool, cache: c, storage: st}
+}
+
+func (h *SettingsController) SetConfig(cfg *config.Config) {
+	h.cfg = cfg
 }
 
 func maskRedisURL(raw string) (string, bool) {
@@ -39,6 +45,15 @@ func maskRedisURL(raw string) (string, bool) {
 
 // GetRedis handles GET /api/settings/redis (masks Redis password).
 func (h *SettingsController) GetRedis(c echo.Context) error {
+	if h.cfg != nil && h.cfg.RedisManagedByConfig {
+		masked, hasPass := maskRedisURL(h.cfg.RedisURL)
+		return response.OK(c, map[string]any{
+			"redis_url":         masked,
+			"has_password":      hasPass,
+			"backend":           h.cache.Backend(),
+			"managed_by_config": true,
+		})
+	}
 	var redisURL string
 	_ = h.pool.QueryRow(c.Request().Context(), `SELECT value FROM _settings WHERE key = 'redis_url'`).Scan(&redisURL)
 	if redisURL != "" {
@@ -50,14 +65,18 @@ func (h *SettingsController) GetRedis(c echo.Context) error {
 	}
 	masked, hasPass := maskRedisURL(redisURL)
 	return response.OK(c, map[string]any{
-		"redis_url":    masked,
-		"has_password": hasPass,
-		"backend":      h.cache.Backend(),
+		"redis_url":         masked,
+		"has_password":      hasPass,
+		"backend":           h.cache.Backend(),
+		"managed_by_config": false,
 	})
 }
 
 // UpdateRedis handles PUT /api/settings/redis — tests connection, hot-swaps CacheStore, and persists.
 func (h *SettingsController) UpdateRedis(c echo.Context) error {
+	if h.cfg != nil && h.cfg.RedisManagedByConfig {
+		return response.Error(c, http.StatusConflict, "CONFIG_MANAGED", "Redis is managed via microbase.conf / REDIS_URL and cannot be modified from the Admin UI")
+	}
 	var req struct {
 		RedisURL string `json:"redis_url"`
 	}
@@ -113,6 +132,19 @@ func (h *SettingsController) UpdateRedis(c echo.Context) error {
 
 // GetS3 handles GET /api/settings/s3 (masks secret_key and reports active backend).
 func (h *SettingsController) GetS3(c echo.Context) error {
+	if h.cfg != nil && h.cfg.S3.Managed {
+		return response.OK(c, map[string]any{
+			"enabled":           h.cfg.S3.Enabled,
+			"endpoint":          h.cfg.S3.Endpoint,
+			"bucket":            h.cfg.S3.Bucket,
+			"region":            h.cfg.S3.Region,
+			"access_key":        h.cfg.S3.AccessKey,
+			"has_secret":        h.cfg.S3.SecretKey != "",
+			"force_path_style":  h.cfg.S3.ForcePathStyle,
+			"backend":           h.storage.Backend(),
+			"managed_by_config": true,
+		})
+	}
 	var raw string
 	_ = h.pool.QueryRow(c.Request().Context(), `SELECT value FROM _settings WHERE key = 's3_config'`).Scan(&raw)
 	var cfg storage.S3Config
@@ -120,19 +152,23 @@ func (h *SettingsController) GetS3(c echo.Context) error {
 		_ = json.Unmarshal([]byte(raw), &cfg)
 	}
 	return response.OK(c, map[string]any{
-		"enabled":          cfg.Enabled,
-		"endpoint":         cfg.Endpoint,
-		"bucket":           cfg.Bucket,
-		"region":           cfg.Region,
-		"access_key":       cfg.AccessKey,
-		"has_secret":       cfg.SecretKey != "",
-		"force_path_style": cfg.ForcePathStyle,
-		"backend":          h.storage.Backend(),
+		"enabled":           cfg.Enabled,
+		"endpoint":          cfg.Endpoint,
+		"bucket":            cfg.Bucket,
+		"region":            cfg.Region,
+		"access_key":        cfg.AccessKey,
+		"has_secret":        cfg.SecretKey != "",
+		"force_path_style":  cfg.ForcePathStyle,
+		"backend":           h.storage.Backend(),
+		"managed_by_config": false,
 	})
 }
 
 // UpdateS3 handles PUT /api/settings/s3 — tests S3 bucket access, hot-swaps storage, and persists.
 func (h *SettingsController) UpdateS3(c echo.Context) error {
+	if h.cfg != nil && h.cfg.S3.Managed {
+		return response.Error(c, http.StatusConflict, "CONFIG_MANAGED", "S3 storage is managed via microbase.conf / S3_* environment variables and cannot be modified from the Admin UI")
+	}
 	var req storage.S3Config
 	if err := c.Bind(&req); err != nil {
 		return response.Error(c, http.StatusBadRequest, "INVALID_JSON", "invalid request body")

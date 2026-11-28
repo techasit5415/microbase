@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/labstack/echo/v4"
+	"github.com/techasit5415/microbase/internal/config"
 	"github.com/techasit5415/microbase/internal/services"
 	"github.com/techasit5415/microbase/internal/storage"
 )
@@ -139,5 +140,75 @@ func TestFileUploadRequiresAuthAndThumbAllowlist(t *testing.T) {
 	}
 	if w, h, _, ok := parseThumbSpec("100x100"); !ok || w != 100 || h != 100 {
 		t.Fatalf("expected preset thumb 100x100 to be accepted")
+	}
+}
+
+func TestConfigManagedSettingsReturn409Conflict(t *testing.T) {
+	cfg := &config.Config{
+		RedisManagedByConfig: true,
+		RedisURL:             "redis://:secret@127.0.0.1:6379/0",
+		DBManagedByConfig:    true,
+		S3: config.S3EnvConfig{
+			Managed:   true,
+			Enabled:   true,
+			Endpoint:  "https://s3.example.com",
+			Bucket:    "bkt",
+			AccessKey: "ak",
+			SecretKey: "sk",
+		},
+		SMTP: config.SMTPEnvConfig{
+			Managed: true,
+			Enabled: true,
+			Host:    "smtp.example.com",
+			Port:    587,
+		},
+	}
+
+	e := echo.New()
+	stCtrl := NewSettingsController(nil, nil, nil)
+	stCtrl.SetConfig(cfg)
+
+	req := httptest.NewRequest(http.MethodPut, "/api/settings/s3", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	if err := stCtrl.UpdateS3(e.NewContext(req, rec)); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 CONFIG_MANAGED for UpdateS3, got %d", rec.Code)
+	}
+
+	req2 := httptest.NewRequest(http.MethodPut, "/api/settings/redis", strings.NewReader(`{"redis_url":""}`))
+	req2.Header.Set("Content-Type", "application/json")
+	rec2 := httptest.NewRecorder()
+	if err := stCtrl.UpdateRedis(e.NewContext(req2, rec2)); err != nil {
+		t.Fatal(err)
+	}
+	if rec2.Code != http.StatusConflict {
+		t.Fatalf("expected 409 CONFIG_MANAGED for UpdateRedis, got %d", rec2.Code)
+	}
+
+	opsCtrl := NewOpsController(nil, t.TempDir())
+	opsCtrl.SetConfig(cfg)
+	req3 := httptest.NewRequest(http.MethodPut, "/api/settings/mail", strings.NewReader(`{}`))
+	req3.Header.Set("Content-Type", "application/json")
+	rec3 := httptest.NewRecorder()
+	if err := opsCtrl.UpdateMail(e.NewContext(req3, rec3)); err != nil {
+		t.Fatal(err)
+	}
+	if rec3.Code != http.StatusConflict {
+		t.Fatalf("expected 409 CONFIG_MANAGED for UpdateMail, got %d", rec3.Code)
+	}
+
+	req4 := httptest.NewRequest(http.MethodPut, "/api/settings/database", strings.NewReader(`{"host":"db","database":"mb"}`))
+	req4.Header.Set("Content-Type", "application/json")
+	rec4 := httptest.NewRecorder()
+	c4 := e.NewContext(req4, rec4)
+	c4.Set("auth_claims", &services.AuthClaims{UserID: "1", Role: "superuser"})
+	if err := opsCtrl.UpdateDatabase(c4); err != nil {
+		t.Fatal(err)
+	}
+	if rec4.Code != http.StatusConflict {
+		t.Fatalf("expected 409 CONFIG_MANAGED for UpdateDatabase, got %d", rec4.Code)
 	}
 }

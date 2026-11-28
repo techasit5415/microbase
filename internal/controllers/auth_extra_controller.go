@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
 	"github.com/techasit5415/microbase/internal/cache"
+	"github.com/techasit5415/microbase/internal/config"
 	"github.com/techasit5415/microbase/internal/middlewares"
 	"github.com/techasit5415/microbase/internal/models"
 	"github.com/techasit5415/microbase/internal/response"
@@ -30,10 +31,15 @@ type AuthExtraController struct {
 	pool  *pgxpool.Pool
 	auth  *services.AuthService
 	cache cache.CacheStore
+	cfg   *config.Config
 }
 
 func NewAuthExtraController(pool *pgxpool.Pool, authSvc *services.AuthService, c cache.CacheStore) *AuthExtraController {
 	return &AuthExtraController{pool: pool, auth: authSvc, cache: c}
+}
+
+func (h *AuthExtraController) SetConfig(cfg *config.Config) {
+	h.cfg = cfg
 }
 
 func isValidEmailAddress(raw string) bool {
@@ -57,18 +63,30 @@ func (h *AuthExtraController) sendEmailOrLog(ctx context.Context, to, subject, b
 		slog.Warn("refused to send email to invalid address", "to", sanitizeSMTPHeader(to))
 		return
 	}
-	var raw string
-	_ = h.pool.QueryRow(ctx, `SELECT value FROM _settings WHERE key = 'mail_config'`).Scan(&raw)
 	var cfg MailConfig
-	if raw != "" {
-		_ = json.Unmarshal([]byte(raw), &cfg)
-	}
-	if cfg.Password != "" {
-		if dec, decErr := services.DecryptSecret(cfg.Password); decErr != nil {
-			slog.Error("failed to decrypt SMTP password", "error", decErr)
-			return
-		} else {
-			cfg.Password = dec
+	if h.cfg != nil && h.cfg.SMTP.Managed {
+		cfg = MailConfig{
+			Enabled:       h.cfg.SMTP.Enabled,
+			Host:          h.cfg.SMTP.Host,
+			Port:          h.cfg.SMTP.Port,
+			Username:      h.cfg.SMTP.Username,
+			Password:      h.cfg.SMTP.Password,
+			SenderName:    h.cfg.SMTP.SenderName,
+			SenderAddress: h.cfg.SMTP.SenderAddress,
+		}
+	} else {
+		var raw string
+		_ = h.pool.QueryRow(ctx, `SELECT value FROM _settings WHERE key = 'mail_config'`).Scan(&raw)
+		if raw != "" {
+			_ = json.Unmarshal([]byte(raw), &cfg)
+		}
+		if cfg.Password != "" {
+			if dec, decErr := services.DecryptSecret(cfg.Password); decErr != nil {
+				slog.Error("failed to decrypt SMTP password", "error", decErr)
+				return
+			} else {
+				cfg.Password = dec
+			}
 		}
 	}
 	if !cfg.Enabled || cfg.Host == "" {
