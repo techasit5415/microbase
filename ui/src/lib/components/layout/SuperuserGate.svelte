@@ -33,7 +33,7 @@
 			const status = await apiRequest<{ has_superuser: boolean; database_connected?: boolean; message?: string }>('/api/superusers/status');
 			if (status.database_connected === false) {
 				dbMissing = true;
-				dbMessage = status.message || 'PostgreSQL is not connected. Set DATABASE_URL in .env or pass --db and restart Microbase.';
+				dbMessage = status.message || 'PostgreSQL is not connected. Set DATABASE_URL in microbase.conf or pass --db and restart Microbase.';
 				authenticated = false;
 				toast.error('PostgreSQL is not connected — please configure DATABASE_URL');
 				return;
@@ -142,7 +142,7 @@
 
 			<div class="mt-4 space-y-2 text-xs text-muted-foreground">
 				<p class="font-medium text-foreground">Quick setup:</p>
-				<p>1. Create a <code class="rounded bg-muted px-1 py-0.5 font-mono text-foreground">.env</code> file next to the binary:</p>
+				<p>1. Edit <code class="rounded bg-muted px-1 py-0.5 font-mono text-foreground">microbase.conf</code> (or run <code class="rounded bg-muted px-1 py-0.5 font-mono text-foreground">microbase init-config</code>):</p>
 				<pre class="overflow-x-auto rounded-md bg-muted p-3 font-mono text-[11px] text-foreground">DATABASE_URL=postgres://microbase:microbase@localhost:5432/microbase?sslmode=disable
 JWT_SECRET=replace-with-a-random-32-char-secret</pre>
 				<p>2. Or pass it directly via CLI flag and restart:</p>

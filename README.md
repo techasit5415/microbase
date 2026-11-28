@@ -32,14 +32,14 @@ docker pull ghcr.io/techasit5415/microbase:latest
 # 1. Start PostgreSQL (with pgvector)
 docker compose up -d
 
-# 2. Configure environment variables
-cp .env.example .env
-# Edit .env and set DATABASE_URL and a strong JWT_SECRET (e.g. openssl rand -hex 32)
+# 2. Configure microbase.conf (or let first run auto-create it)
+cp microbase.conf.example microbase.conf
+# Edit microbase.conf and set DATABASE_URL, JWT_SECRET, and ENCRYPTION_KEY (e.g. openssl rand -hex 32)
 
 # 3. Build Frontend & Single Go Binary
-cd ui && npm install && npm run build && cd ..
+cd ui && npm ci && npm run build && cd ..
 CGO_ENABLED=0 go build -trimpath \
-  -ldflags="-s -w -X github.com/techasit5415/microbase/internal/config.Version=v0.12.15" \
+  -ldflags="-s -w -X github.com/techasit5415/microbase/internal/config.Version=v0.12.16" \
   -o microbase ./cmd/server
 
 # 4. Run Microbase
@@ -62,7 +62,7 @@ npm install @techasit5415/microbase-sdk
 
 | Guide | Topics Covered |
 |---|---|
-| **[Getting Started & Deployment](docs/getting-started.md)** | Installation, `.env` configuration, Docker, first-run Superuser setup |
+| **[Getting Started & Deployment](docs/getting-started.md)** | Installation, `microbase.conf`, Docker, first-run Superuser setup |
 | **[API Rules & Access Control](docs/api-rules.md)** | Setting `list`/`view`/`create`/`update`/`delete` rules, operators, `@request.auth.*` macros, copy-paste recipes |
 | **[Collections, Fields, Querying & Realtime](docs/collections-and-records.md)** | 17 field types, `?filter`, `?sort`, `?expand`, `?fields`, `pgvector` search, SSE Realtime, Batch API |
 | **[Authentication & OAuth2/OIDC](docs/authentication.md)** | Register/Login, JWT, OTP, Password Reset, Impersonation, Google/Discord/OIDC Claim Mapping |

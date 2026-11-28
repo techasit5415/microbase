@@ -19,7 +19,7 @@ Open **Settings → Files storage** (`/_/settings/storage`, `PUT /api/settings/s
 ## Hot-Swappable Redis Cache
 
 By default, Microbase uses an in-memory cache (`memory`) for schema caching, rate limiting, OAuth states, and OTPs.
-To scale horizontally, open **Settings → Database & Cache** (`/_/settings/database`, `PUT /api/settings/redis`) and set `redis://host:6379/0`. Microbase verifies `PING` and hot-swaps the cache live. `GET /api/settings/redis` masks any embedded Redis password as `REDACTED` (and returns `has_password: true`); existing credentials for Redis, PostgreSQL, SMTP, and S3 are only reused when the target host/endpoint is unchanged. When `ENCRYPTION_KEY` is configured in `.env`, all stored secrets (SMTP password, S3 `secret_key`, Redis URL, OAuth `client_secret`/`profile_api_key`, and Webhook `auth_token`/`secret`) are encrypted at rest in PostgreSQL using **AES-256-GCM** (`enc:v1:...`).
+To scale horizontally, open **Settings → Database & Cache** (`/_/settings/database`, `PUT /api/settings/redis`) and set `redis://host:6379/0`. Microbase verifies `PING` and hot-swaps the cache live. `GET /api/settings/redis` masks any embedded Redis password as `REDACTED` (and returns `has_password: true`); existing credentials for Redis, PostgreSQL, SMTP, and S3 are only reused when the target host/endpoint is unchanged. When `ENCRYPTION_KEY` is configured in `microbase.conf` (or OS env), all stored secrets (SMTP password, S3 `secret_key`, Redis URL, OAuth `client_secret`/`profile_api_key`, and Webhook `auth_token`/`secret`) are encrypted at rest in PostgreSQL using **AES-256-GCM** (`enc:v1:...`).
 
 ---
 

@@ -869,7 +869,7 @@ func (h *OpsController) TestDatabase(c echo.Context) error {
 	return response.OK(c, map[string]any{"connected": true, "version": ver})
 }
 
-// UpdateDatabase handles PUT /api/settings/database — tests connection and updates DATABASE_URL in .env.
+// UpdateDatabase handles PUT /api/settings/database — tests connection and updates DATABASE_URL in microbase.conf.
 func (h *OpsController) UpdateDatabase(c echo.Context) error {
 	claims := middlewares.GetAuthClaims(c)
 	if claims == nil || claims.Role != "superuser" {
@@ -908,9 +908,9 @@ func (h *OpsController) UpdateDatabase(c echo.Context) error {
 	}
 	testPool.Close()
 
-	// Update DATABASE_URL in .env cleanly.
-	envPath := ".env"
-	content, _ := os.ReadFile(envPath)
+	// Update DATABASE_URL in microbase.conf cleanly.
+	confPath := "microbase.conf"
+	content, _ := os.ReadFile(confPath)
 	lines := strings.Split(string(content), "\n")
 	replaced := false
 	for i, line := range lines {
@@ -922,8 +922,8 @@ func (h *OpsController) UpdateDatabase(c echo.Context) error {
 	if !replaced {
 		lines = append(lines, "DATABASE_URL="+dsn)
 	}
-	if err := os.WriteFile(envPath, []byte(strings.TrimSpace(strings.Join(lines, "\n"))+"\n"), 0o600); err != nil {
-		return response.Error(c, http.StatusInternalServerError, "ENV_WRITE_FAILED", err.Error())
+	if err := os.WriteFile(confPath, []byte(strings.TrimSpace(strings.Join(lines, "\n"))+"\n"), 0o600); err != nil {
+		return response.Error(c, http.StatusInternalServerError, "CONFIG_WRITE_FAILED", err.Error())
 	}
 	// Keep h.databaseURL pointing to the active pool DSN until restart so pg_dump/psql
 	// always target the same database as h.pool.

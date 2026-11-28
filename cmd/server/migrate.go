@@ -15,18 +15,23 @@ import (
 
 func runMigrateCLI(args []string) {
 	fs := flag.NewFlagSet("migrate", flag.ExitOnError)
-	envPath := fs.String("env", "", "Path to .env file")
+	configPath := fs.String("config", "", "Path to microbase.conf")
+	configPathShort := fs.String("c", "", "Path to microbase.conf")
 	dbURL := fs.String("db", "", "PostgreSQL DATABASE_URL")
 	migDir := fs.String("migrationsDir", "", "Migrations directory (default ./mb_migrations)")
 	_ = fs.Parse(args)
 	pos := fs.Args()
 
 	if len(pos) == 0 {
-		fmt.Fprintln(os.Stderr, "Usage: microbase migrate [--migrationsDir ./mb_migrations] <up|down|status|create <name>|snapshot>")
+		fmt.Fprintln(os.Stderr, "Usage: microbase migrate [--config microbase.conf] [--migrationsDir ./mb_migrations] <up|down|status|create <name>|snapshot>")
 		os.Exit(1)
 	}
 
-	cfg := config.LoadFrom(*envPath)
+	cfgPath := *configPath
+	if cfgPath == "" {
+		cfgPath = *configPathShort
+	}
+	cfg := config.LoadFrom(cfgPath)
 	if *dbURL != "" {
 		cfg.DatabaseURL = *dbURL
 	}

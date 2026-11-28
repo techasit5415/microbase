@@ -41,8 +41,7 @@ Commands:
 Global / Serve Flags:
   -v, --version            Print version and exit
   -h, --help               Show this help message
-  -c, --config <path>      Path to microbase.conf / .env file (auto: ./microbase.conf -> ./.env -> system path)
-  -e, --env <path>         Alias for --config
+  -c, --config <path>      Path to microbase.conf (auto: ./microbase.conf -> system path)
       --db <url>           Override PostgreSQL DATABASE_URL
       --dir <path>         Data/storage directory (default "./storage")
       --dev                Enable verbose debug logging
@@ -131,13 +130,14 @@ func runInitConfigCLI(args []string) {
 
 func runSuperuserCLI(args []string) {
 	fs := flag.NewFlagSet("superuser", flag.ExitOnError)
-	envPath := fs.String("env", "", "Path to .env file")
+	configPath := fs.String("config", "", "Path to microbase.conf")
+	configPathShort := fs.String("c", "", "Path to microbase.conf")
 	dbURL := fs.String("db", "", "PostgreSQL DATABASE_URL")
 	_ = fs.Parse(args)
 	pos := fs.Args()
 
 	if len(pos) < 3 || pos[0] != "upsert" {
-		fmt.Fprintln(os.Stderr, "Usage: microbase superuser [--env .env] [--db url] upsert <email> <password>")
+		fmt.Fprintln(os.Stderr, "Usage: microbase superuser [--config microbase.conf] [--db url] upsert <email> <password>")
 		os.Exit(1)
 	}
 	email := strings.ToLower(strings.TrimSpace(pos[1]))
@@ -147,7 +147,11 @@ func runSuperuserCLI(args []string) {
 		os.Exit(1)
 	}
 
-	cfg := config.LoadFrom(*envPath)
+	cfgPath := *configPath
+	if cfgPath == "" {
+		cfgPath = *configPathShort
+	}
+	cfg := config.LoadFrom(cfgPath)
 	if *dbURL != "" {
 		cfg.DatabaseURL = *dbURL
 	}
@@ -186,10 +190,8 @@ func runServe(args []string) {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	showVersion := fs.Bool("version", false, "Print version and exit")
 	showVersionShort := fs.Bool("v", false, "Print version and exit")
-	configFile := fs.String("config", "", "Path to microbase.conf / .env file")
-	configFileShort := fs.String("c", "", "Path to microbase.conf / .env file")
-	envFile := fs.String("env", "", "Alias for --config")
-	envFileShort := fs.String("e", "", "Alias for --config")
+	configFile := fs.String("config", "", "Path to microbase.conf")
+	configFileShort := fs.String("c", "", "Path to microbase.conf")
 	dbURL := fs.String("db", "", "Override DATABASE_URL")
 	dataDir := fs.String("dir", "", "Data/storage directory")
 	httpAddr := fs.String("http", "", "Listen address host:port")
@@ -208,24 +210,18 @@ func runServe(args []string) {
 		return
 	}
 
-	envPath := *configFile
-	if envPath == "" {
-		envPath = *configFileShort
+	cfgPath := *configFile
+	if cfgPath == "" {
+		cfgPath = *configFileShort
 	}
-	if envPath == "" {
-		envPath = *envFile
-	}
-	if envPath == "" {
-		envPath = *envFileShort
-	}
-	if envPath != "" {
-		if _, statErr := os.Stat(envPath); statErr != nil {
-			fmt.Fprintf(os.Stderr, "config file error (%s): %v\n", envPath, statErr)
+	if cfgPath != "" {
+		if _, statErr := os.Stat(cfgPath); statErr != nil {
+			fmt.Fprintf(os.Stderr, "config file error (%s): %v\n", cfgPath, statErr)
 			os.Exit(1)
 		}
 	}
-	createdCfg, fallbackNote, firstRunErr := config.EnsureFirstRunConfig(envPath)
-	cfg := config.LoadFrom(envPath)
+	createdCfg, fallbackNote, firstRunErr := config.EnsureFirstRunConfig(cfgPath)
+	cfg := config.LoadFrom(cfgPath)
 	if *dbURL != "" {
 		cfg.DatabaseURL = *dbURL
 	}

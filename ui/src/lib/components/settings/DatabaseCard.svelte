@@ -13,6 +13,7 @@
 	let database = $state('microbase');
 	let sslmode = $state('disable');
 	let version = $state('');
+	let managedByConfig = $state(false);
 	let testing = $state(false);
 	let saving = $state(false);
 	let needsRestart = $state(false);
@@ -34,6 +35,7 @@
 				database: string;
 				sslmode: string;
 				version: string;
+				managed_by_config?: boolean;
 			}>('/api/settings/database');
 			host = res.host || 'localhost';
 			port = res.port || '5432';
@@ -42,6 +44,7 @@
 			database = res.database || 'microbase';
 			sslmode = res.sslmode || 'disable';
 			version = res.version || '';
+			managedByConfig = Boolean(res.managed_by_config);
 		} catch {
 			// Ignore
 		}
@@ -74,7 +77,7 @@
 			password = '';
 			hasPassword = true;
 			needsRestart = true;
-			toast.success('Updated DATABASE_URL in .env! Restart ./microbase to switch active connection.');
+			toast.success('Updated DATABASE_URL in microbase.conf! Restart ./microbase to switch active connection.');
 		} catch (err) {
 			toast.error(err);
 		} finally {
@@ -91,7 +94,11 @@
 				PostgreSQL Database Connection
 			</h2>
 			<p class="mt-0.5 text-xs text-muted-foreground">
-				Change target PostgreSQL IP/host, test connectivity live, and persist to <code class="rounded bg-muted px-1">.env</code>.
+				{#if managedByConfig}
+					Managed via <code class="rounded bg-muted px-1">microbase.conf</code> (read-only in Admin UI; edit the config file and restart to change).
+				{:else}
+					Change target PostgreSQL IP/host, test connectivity live, and persist to <code class="rounded bg-muted px-1">microbase.conf</code>.
+				{/if}
 			</p>
 		</div>
 		{#if version}
@@ -133,7 +140,7 @@
 
 	{#if needsRestart}
 		<div class="rounded-md border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-300">
-			Saved new <code>DATABASE_URL</code> to <code>.env</code>. Restart <code>./microbase</code> to connect all services to the new PostgreSQL server.
+			Saved new <code>DATABASE_URL</code> to <code>microbase.conf</code>. Restart <code>./microbase</code> to connect all services to the new PostgreSQL server.
 		</div>
 	{/if}
 
@@ -142,9 +149,11 @@
 			<Plug class="h-3.5 w-3.5" />
 			{testing ? 'Testing...' : 'Test Connection'}
 		</button>
-		<button type="button" disabled={saving} onclick={handleSave} class="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-foreground px-4 py-2 text-xs font-semibold text-background hover:opacity-90 disabled:opacity-50">
-			<Save class="h-3.5 w-3.5" />
-			{saving ? 'Saving...' : 'Save to .env'}
-		</button>
+		{#if !managedByConfig}
+			<button type="button" disabled={saving} onclick={handleSave} class="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-foreground px-4 py-2 text-xs font-semibold text-background hover:opacity-90 disabled:opacity-50">
+				<Save class="h-3.5 w-3.5" />
+				{saving ? 'Saving...' : 'Save to microbase.conf'}
+			</button>
+		{/if}
 	</div>
 </section>

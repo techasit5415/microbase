@@ -187,8 +187,8 @@ func EnsureFirstRunConfig(explicitPath string) (createdPath string, fallbackNote
 	if strings.TrimSpace(explicitPath) != "" {
 		return "", "", nil
 	}
-	// If any config file already exists, do not create a new one.
-	for _, candidate := range []string{"microbase.conf", ".env", DefaultSystemConfigPath()} {
+	// If a microbase.conf already exists (local or OS system path), do not create a new one.
+	for _, candidate := range []string{"microbase.conf", DefaultSystemConfigPath()} {
 		if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() {
 			return "", "", nil
 		}
@@ -232,7 +232,7 @@ func resolveConfigFile(explicit string) string {
 	if strings.TrimSpace(explicit) != "" {
 		return strings.TrimSpace(explicit)
 	}
-	for _, candidate := range []string{"microbase.conf", ".env", DefaultSystemConfigPath()} {
+	for _, candidate := range []string{"microbase.conf", DefaultSystemConfigPath()} {
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 			return candidate
 		}
@@ -257,7 +257,7 @@ func LoadFrom(configFile string) *Config {
 	oauthOverrides := loadOAuthOverridesFromEnv()
 
 	redisURL := getEnv("REDIS_URL", "")
-	dbManaged := resolved != "" && filepath.Base(resolved) != ".env"
+	dbManaged := resolved != ""
 
 	return &Config{
 		Host:                 getEnv("HOST", "0.0.0.0"),

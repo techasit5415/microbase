@@ -75,3 +75,22 @@ func TestInitAndLoadMicrobaseConfWithSecretsOverrides(t *testing.T) {
 		t.Fatalf("expected google oauth override, got %+v", cfg.OAuthOverrides)
 	}
 }
+
+func TestDotEnvIsIgnoredByAutoDiscovery(t *testing.T) {
+	dir := t.TempDir()
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(origWD) }()
+
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("PORT=9999\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if resolved := resolveConfigFile(""); filepath.Base(resolved) == ".env" {
+		t.Fatalf("expected .env to be ignored by auto-discovery, got %q", resolved)
+	}
+}

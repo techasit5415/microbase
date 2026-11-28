@@ -298,12 +298,12 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 			return response.OK(c, map[string]any{
 				"has_superuser":      false,
 				"database_connected": false,
-				"message":            "PostgreSQL is not connected. Set DATABASE_URL in .env or pass --db and restart Microbase.",
+				"message":            "PostgreSQL is not connected. Set DATABASE_URL in microbase.conf or pass --db and restart Microbase.",
 			})
 		})
 		e.Any("/api/*", func(c echo.Context) error {
 			return response.Error(c, http.StatusServiceUnavailable, "DATABASE_NOT_CONFIGURED",
-				"PostgreSQL is not connected. Set DATABASE_URL in .env or pass --db and restart Microbase.")
+				"PostgreSQL is not connected. Set DATABASE_URL in microbase.conf or pass --db and restart Microbase.")
 		})
 	}
 }

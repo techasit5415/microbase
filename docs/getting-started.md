@@ -76,7 +76,7 @@ CREATE EXTENSION IF NOT EXISTS vector;
 
 ### Step 3: Verify Connection & Tables Auto-Creation
 
-Put the connection string in `.env` (or pass `--db`):
+Put the connection string in `microbase.conf` (or pass `--db`):
 ```env
 DATABASE_URL=postgres://microbase:strong_password_here@localhost:5432/microbase?sslmode=disable
 JWT_SECRET=replace-with-openssl-rand-base64-32
@@ -101,9 +101,9 @@ User-defined collections can then be created via **Admin UI (`/_/`)**, **REST AP
 
 ---
 
-## Environment Configuration (`.env`)
+## Configuration (`microbase.conf` & OS Env Vars)
 
-Create a `.env` file in the working directory next to the `microbase` binary (or copy `.env.example` included in every release). Any variable can also be overridden via CLI flags (see [CLI, Migrations & JS Hooks](cli-hooks-migrations.md)).
+Microbase reads configuration from `microbase.conf` (lookup: `--config/-c` → `./microbase.conf` → `/etc/microbase/microbase.conf` on Linux/macOS or `%ProgramData%\microbase\microbase.conf` on Windows) and OS environment variables (for Docker/Kubernetes/systemd). On first run without an existing config file, Microbase automatically creates `microbase.conf` with freshly generated `JWT_SECRET` and `ENCRYPTION_KEY`. Any variable can also be overridden via CLI flags (see [CLI, Migrations & JS Hooks](cli-hooks-migrations.md)).
 
 ```env
 DATABASE_URL=postgres://microbase:microbase@localhost:5432/microbase?sslmode=disable
@@ -133,7 +133,7 @@ MIGRATIONS_DIR=./mb_migrations
 | `HOOKS_DIR` | No | `./mb_hooks` | Directory for embedded JS hooks (`*.js`, CLI: `--hooksDir`). |
 | `MIGRATIONS_DIR` | No | `./mb_migrations` | Directory for file-based `.sql` / `.json` migrations (CLI: `--migrationsDir`). |
 
-> **Upgrading an existing server**: Run `./microbase update` (or `./microbase update --check`) — your existing `.env` file and database are preserved untouched.
+> **Upgrading an existing server**: Run `./microbase update` (or `./microbase update --dry-run`) — your existing `microbase.conf` and database are preserved untouched.
 
 ---
 

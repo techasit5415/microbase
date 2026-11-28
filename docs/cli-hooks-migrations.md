@@ -18,8 +18,7 @@ microbase [command] [flags]
 | Flag | Env Var | Default | Description |
 |---|---|---|---|
 | `-v, --version` | — | — | Print version and exit |
-| `-c, --config <path>` | — | auto | Path to `microbase.conf` / `.env` (lookup: `./microbase.conf` → `./.env` → system path) |
-| `-e, --env <path>` | — | — | Alias for `--config` |
+| `-c, --config <path>` | — | auto | Path to `microbase.conf` (lookup: `./microbase.conf` → system path) |
 | `--db <url>` | `DATABASE_URL` | — | Override PostgreSQL connection URL |
 | `--dir <path>` | `DATA_DIR` | `./storage` | Local storage directory |
 | `--http <addr>` | — | `0.0.0.0:3000` | Listen address (`host:port`) |

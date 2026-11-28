@@ -9,7 +9,7 @@
 #   Windows:       %ProgramData%\microbase\microbase.conf
 #     microbase.exe init-config
 #
-# Lookup order: --config/-c -> ./microbase.conf -> ./.env -> system path
+# Lookup order: --config/-c -> ./microbase.conf -> system path
 # OS environment variables always override file values (Docker / Kubernetes).
 # ==============================================================================
 
