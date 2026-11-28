@@ -18,12 +18,25 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/techasit5415/microbase/internal/config"
 )
 
 const updaterGitHubRepo = "techasit5415/microbase"
+
+type cachedUpdateEntry struct {
+	result    *UpdateCheckResult
+	fetchedAt time.Time
+}
+
+var (
+	updateCacheMu sync.Mutex
+	updateCache   = map[string]cachedUpdateEntry{}
+)
+
+const updateCacheTTL = 5 * time.Minute
 
 type ghReleasePayload struct {
 	TagName     string `json:"tag_name"`
@@ -87,14 +100,32 @@ func checkExecutableWritable() (string, bool) {
 	return exePath, true
 }
 
-// CheckForUpdate queries GitHub Releases for the latest (or targetTag) release and checks asset availability.
+// CheckForUpdate queries GitHub Releases for the latest (or targetTag) release (bypassing cache).
 func CheckForUpdate(ctx context.Context, targetTag string) (*UpdateCheckResult, error) {
-	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", updaterGitHubRepo)
+	return CheckForUpdateCached(ctx, targetTag, true)
+}
+
+// CheckForUpdateCached queries GitHub Releases with a 5-minute in-memory cache unless force is true.
+// If api.github.com returns HTTP 403/429 (unauthenticated rate limit), it falls back to resolving
+// the release tag via github.com/releases/latest redirect (which is not API-rate-limited).
+func CheckForUpdateCached(ctx context.Context, targetTag string, force bool) (*UpdateCheckResult, error) {
 	tag := strings.TrimSpace(targetTag)
-	if tag != "" {
-		if !strings.HasPrefix(tag, "v") {
-			tag = "v" + tag
+	if tag != "" && !strings.HasPrefix(tag, "v") {
+		tag = "v" + tag
+	}
+	cacheKey := tag
+	if !force {
+		updateCacheMu.Lock()
+		if entry, ok := updateCache[cacheKey]; ok && time.Since(entry.fetchedAt) < updateCacheTTL {
+			resCopy := *entry.result
+			updateCacheMu.Unlock()
+			return &resCopy, nil
 		}
+		updateCacheMu.Unlock()
+	}
+
+	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", updaterGitHubRepo)
+	if tag != "" {
 		apiURL = fmt.Sprintf("https://api.github.com/repos/%s/releases/tags/%s", updaterGitHubRepo, url.PathEscape(tag))
 	}
 
@@ -105,12 +136,24 @@ func CheckForUpdate(ctx context.Context, targetTag string) (*UpdateCheckResult, 
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "microbase/"+config.Version)
+	if ghToken := strings.TrimSpace(os.Getenv("GITHUB_TOKEN")); ghToken != "" {
+		req.Header.Set("Authorization", "Bearer "+ghToken)
+	}
 
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query GitHub releases: %w", err)
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+		res, fbErr := resolveReleaseViaWebFallback(ctx, tag)
+		if fbErr != nil {
+			return nil, fmt.Errorf("GitHub API rate-limited (HTTP %d) and web fallback failed: %w", resp.StatusCode, fbErr)
+		}
+		storeUpdateCache(cacheKey, res)
+		return res, nil
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("GitHub releases returned HTTP %d for %s", resp.StatusCode, apiURL)
 	}
@@ -141,7 +184,7 @@ func CheckForUpdate(ctx context.Context, targetTag string) (*UpdateCheckResult, 
 		notes = notes[:2000] + "..."
 	}
 
-	return &UpdateCheckResult{
+	res := &UpdateCheckResult{
 		CurrentVersion:  config.Version,
 		LatestVersion:   rel.TagName,
 		UpdateAvailable: CompareSemver(rel.TagName, config.Version) > 0,
@@ -152,6 +195,79 @@ func CheckForUpdate(ctx context.Context, targetTag string) (*UpdateCheckResult, 
 		ReleaseURL:      rel.HTMLURL,
 		PublishedAt:     rel.PublishedAt,
 		ReleaseNotes:    notes,
+		OS:              goos,
+		Arch:            goarch,
+		ExecutablePath:  exePath,
+		Writable:        writable,
+	}
+	storeUpdateCache(cacheKey, res)
+	return res, nil
+}
+
+func storeUpdateCache(key string, res *UpdateCheckResult) {
+	if res == nil {
+		return
+	}
+	resCopy := *res
+	updateCacheMu.Lock()
+	updateCache[key] = cachedUpdateEntry{result: &resCopy, fetchedAt: time.Now()}
+	updateCacheMu.Unlock()
+}
+
+func resolveReleaseViaWebFallback(ctx context.Context, explicitTag string) (*UpdateCheckResult, error) {
+	tag := strings.TrimSpace(explicitTag)
+	if tag == "" {
+		noRedirectClient := &http.Client{
+			Timeout: 15 * time.Second,
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+		latestWebURL := fmt.Sprintf("https://github.com/%s/releases/latest", updaterGitHubRepo)
+		req, err := http.NewRequestWithContext(ctx, http.MethodHead, latestWebURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("User-Agent", "microbase/"+config.Version)
+		resp, err := noRedirectClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		_ = resp.Body.Close()
+		loc := strings.TrimSpace(resp.Header.Get("Location"))
+		idx := strings.LastIndex(loc, "/tag/")
+		if idx == -1 {
+			return nil, fmt.Errorf("could not parse latest release tag from redirect %q (HTTP %d)", loc, resp.StatusCode)
+		}
+		tag = strings.TrimSpace(loc[idx+len("/tag/"):])
+		if q := strings.IndexAny(tag, "?#"); q != -1 {
+			tag = tag[:q]
+		}
+	}
+	if tag == "" {
+		return nil, fmt.Errorf("resolved empty release tag")
+	}
+
+	goos := runtime.GOOS
+	goarch := runtime.GOARCH
+	archLabel := goarch
+	if goos == "linux" && goarch == "arm" {
+		archLabel = "armv7"
+	}
+	ver := strings.TrimPrefix(tag, "v")
+	assetName := fmt.Sprintf("microbase_%s_%s_%s.zip", ver, goos, archLabel)
+	baseDownload := fmt.Sprintf("https://github.com/%s/releases/download/%s", updaterGitHubRepo, url.PathEscape(tag))
+	exePath, writable := checkExecutableWritable()
+
+	return &UpdateCheckResult{
+		CurrentVersion:  config.Version,
+		LatestVersion:   tag,
+		UpdateAvailable: CompareSemver(tag, config.Version) > 0,
+		AssetName:       assetName,
+		AssetURL:        baseDownload + "/" + assetName,
+		ChecksumURL:     baseDownload + "/checksums.txt",
+		HasChecksum:     true,
+		ReleaseURL:      fmt.Sprintf("https://github.com/%s/releases/tag/%s", updaterGitHubRepo, url.PathEscape(tag)),
 		OS:              goos,
 		Arch:            goarch,
 		ExecutablePath:  exePath,

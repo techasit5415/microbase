@@ -5,6 +5,7 @@
 		CheckCircle2,
 		ExternalLink,
 		FlaskConical,
+		Loader2,
 		RefreshCw,
 		ShieldAlert
 	} from '@lucide/svelte';
@@ -49,11 +50,14 @@
 	let lastResult = $state<UpdateApplyResult | null>(null);
 	let errorMsg = $state('');
 
-	async function checkUpdate() {
+	async function checkUpdate(force = false) {
 		checking = true;
 		errorMsg = '';
 		try {
-			const q = targetTag.trim() ? `?to=${encodeURIComponent(targetTag.trim())}` : '';
+			const params = new URLSearchParams();
+			if (targetTag.trim()) params.set('to', targetTag.trim());
+			if (force) params.set('force', '1');
+			const q = params.toString() ? `?${params.toString()}` : '';
 			checkInfo = await apiRequest<UpdateCheckResult>(`/api/system/update/check${q}`);
 		} catch (err) {
 			errorMsg = err instanceof Error ? err.message : 'Failed to check for updates';
@@ -115,7 +119,7 @@
 	}
 
 	onMount(() => {
-		checkUpdate();
+		checkUpdate(false);
 	});
 </script>
 
@@ -125,7 +129,12 @@
 			<div class="flex min-h-[24px] flex-wrap items-center gap-2">
 				<ArrowUpCircle class="h-4 w-4 shrink-0 text-primary" />
 				<h2 class="text-base font-semibold text-foreground">System Update</h2>
-				{#if checkInfo}
+				{#if checking}
+					<span class="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
+						<Loader2 class="h-3 w-3 animate-spin" />
+						Checking...
+					</span>
+				{:else if checkInfo}
 					{#if checkInfo.update_available}
 						<span class="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-600 dark:text-amber-400">
 							Update available: {checkInfo.latest_version}
@@ -135,8 +144,10 @@
 							Up to date
 						</span>
 					{/if}
-				{:else if checking}
-					<span class="h-5 w-24 animate-pulse rounded-full bg-muted"></span>
+				{:else if errorMsg}
+					<span class="rounded-full bg-destructive/15 px-2.5 py-0.5 text-xs font-medium text-destructive">
+						Check failed
+					</span>
 				{/if}
 			</div>
 			<p class="mt-1 text-xs text-muted-foreground">
@@ -146,12 +157,12 @@
 
 		<button
 			type="button"
-			onclick={checkUpdate}
+			onclick={() => checkUpdate(true)}
 			disabled={checking || runningDry || applying}
 			class="inline-flex min-w-[144px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
 		>
 			<RefreshCw class="h-3.5 w-3.5 shrink-0 {checking ? 'animate-spin' : ''}" />
-			<span>{checking ? 'Checking...' : 'Check for updates'}</span>
+			<span>Check for updates</span>
 		</button>
 	</div>
 

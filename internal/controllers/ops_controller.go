@@ -970,7 +970,8 @@ func (h *OpsController) UpdateAppSettings(c echo.Context) error {
 
 // CheckUpdate handles GET /api/system/update/check (Superuser only).
 func (h *OpsController) CheckUpdate(c echo.Context) error {
-	res, err := services.CheckForUpdate(c.Request().Context(), c.QueryParam("to"))
+	force := c.QueryParam("force") == "1" || strings.EqualFold(c.QueryParam("force"), "true")
+	res, err := services.CheckForUpdateCached(c.Request().Context(), c.QueryParam("to"), force)
 	if err != nil {
 		return response.Error(c, http.StatusBadGateway, "UPDATE_CHECK_FAILED", err.Error())
 	}
