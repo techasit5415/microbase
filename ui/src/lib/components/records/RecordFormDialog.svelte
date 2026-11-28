@@ -2,6 +2,7 @@
 	import { untrack } from 'svelte';
 	import { cubicOut } from 'svelte/easing';
 	import { slide } from 'svelte/transition';
+	import JsonHighlight from '#lib/components/ui/JsonHighlight.svelte';
 	import {
 		Braces,
 		Copy,
@@ -1045,6 +1046,6 @@
 				</button>
 			</div>
 		{/if}
-		<pre class="min-h-0 flex-1 overflow-y-auto p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words">{hoveredRelationTooltip.json}</pre>
+		<JsonHighlight json={hoveredRelationTooltip.json} class="min-h-0 flex-1 overflow-y-auto p-3" />
 	</div>
 {/if}

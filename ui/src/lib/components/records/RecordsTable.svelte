@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { cubicOut } from 'svelte/easing';
 	import { fly } from 'svelte/transition';
+	import JsonHighlight from '#lib/components/ui/JsonHighlight.svelte';
 	import {
 		ArrowDown,
 		ArrowRight,
@@ -526,8 +527,8 @@
 {#if hoveredTooltip}
 	<div
 		style="left: {hoveredTooltip.x}px; top: {hoveredTooltip.y}px;"
-		class="pointer-events-none fixed z-70 max-h-72 w-80 overflow-hidden rounded-lg border border-zinc-700 bg-zinc-900 p-3 text-zinc-100 shadow-2xl"
+		class="pointer-events-none fixed z-70 max-h-72 w-96 overflow-hidden rounded-lg border border-zinc-700 bg-zinc-900 p-3 text-zinc-100 shadow-2xl"
 	>
-		<pre class="overflow-auto font-mono text-xs leading-relaxed whitespace-pre-wrap break-all">{hoveredTooltip.json}</pre>
+		<JsonHighlight json={hoveredTooltip.json} class="max-h-64 overflow-auto" />
 	</div>
 {/if}
