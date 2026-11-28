@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
-	import { Database, LogOut, ScrollText, Settings, Terminal } from '@lucide/svelte';
+	import { BookOpen, Database, LogOut, ScrollText, Settings, Terminal } from '@lucide/svelte';
 	import { ADMIN_TOKEN_KEY, CSRF_HEADER } from '#lib/api/client.ts';
 	import ThemeToggle from './ThemeToggle.svelte';
 
@@ -60,6 +60,15 @@
 
 	<!-- Bottom Utilities -->
 	<div class="flex flex-col items-center gap-2">
+		<a
+			href="https://microbase.bornzi.com"
+			target="_blank"
+			rel="noreferrer"
+			title="Documentation (microbase.bornzi.com)"
+			class="flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-muted hover:text-foreground"
+		>
+			<BookOpen class="h-4.5 w-4.5" />
+		</a>
 		<ThemeToggle />
 		<button
 			type="button"

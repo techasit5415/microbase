@@ -394,6 +394,7 @@ func printStartupBanner(version, apiURL, adminURL, configPath, setupOTP string) 
 	fmt.Printf("  %s %s\n", c("\033[1;36m", "Microbase"), c("\033[2m", version))
 	fmt.Printf("  ├─ API      : %s\n", c("\033[32m", apiURL))
 	fmt.Printf("  ├─ Admin UI : %s\n", c("\033[32m", adminURL))
+	fmt.Printf("  ├─ Docs     : %s\n", c("\033[36m", "https://microbase.bornzi.com"))
 	if configPath != "" {
 		fmt.Printf("  └─ Config   : %s\n", c("\033[2m", configPath))
 	} else {
