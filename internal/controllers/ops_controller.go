@@ -967,3 +967,28 @@ func (h *OpsController) UpdateAppSettings(c echo.Context) error {
 	}
 	return response.OK(c, saved)
 }
+
+// CheckUpdate handles GET /api/system/update/check (Superuser only).
+func (h *OpsController) CheckUpdate(c echo.Context) error {
+	res, err := services.CheckForUpdate(c.Request().Context(), c.QueryParam("to"))
+	if err != nil {
+		return response.Error(c, http.StatusBadGateway, "UPDATE_CHECK_FAILED", err.Error())
+	}
+	return response.OK(c, res)
+}
+
+// ApplyUpdate handles POST /api/system/update/apply (Superuser only; supports dry_run: true).
+func (h *OpsController) ApplyUpdate(c echo.Context) error {
+	var req struct {
+		To     string `json:"to"`
+		DryRun bool   `json:"dry_run"`
+	}
+	if err := c.Bind(&req); err != nil {
+		return response.Error(c, http.StatusBadRequest, "INVALID_JSON", "invalid update payload")
+	}
+	res, err := services.ApplyUpdate(c.Request().Context(), req.To, req.DryRun)
+	if err != nil {
+		return response.Error(c, http.StatusBadGateway, "UPDATE_FAILED", err.Error())
+	}
+	return response.OK(c, res)
+}

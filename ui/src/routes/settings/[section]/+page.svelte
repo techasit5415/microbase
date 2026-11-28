@@ -27,6 +27,7 @@
 	import DatabaseCard from '#lib/components/settings/DatabaseCard.svelte';
 	import MailSettingsCard from '#lib/components/settings/MailSettingsCard.svelte';
 	import S3StorageCard from '#lib/components/settings/S3StorageCard.svelte';
+	import SystemUpdateCard from '#lib/components/settings/SystemUpdateCard.svelte';
 	import Select from '#lib/components/ui/Select.svelte';
 	import Switch from '#lib/components/ui/Switch.svelte';
 	import { confirmAction } from '#lib/stores/confirm.svelte.ts';
@@ -383,6 +384,7 @@
 				<div in:fade={{ duration: 140 }} class="space-y-6">
 					{#if activeSection === 'application'}
 						<ApplicationCard />
+						<SystemUpdateCard />
 					{:else if activeSection === 'database'}
 						<!-- System Status -->
 						<div class="rounded-md border border-border bg-card p-5">

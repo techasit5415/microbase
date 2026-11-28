@@ -182,6 +182,8 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 		api.GET("/settings/database", opsCtrl.GetDatabase, adminOnly)
 		api.POST("/settings/database/test", opsCtrl.TestDatabase, adminOnly)
 		api.PUT("/settings/database", opsCtrl.UpdateDatabase, adminOnly)
+		api.GET("/system/update/check", opsCtrl.CheckUpdate, adminOnly)
+		api.POST("/system/update/apply", opsCtrl.ApplyUpdate, adminOnly)
 
 		// Auth, Superusers & OAuth2/OIDC endpoints.
 		api.GET("/auth/methods", oauthCtrl.AuthMethods)

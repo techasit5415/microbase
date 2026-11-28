@@ -255,3 +255,5 @@ Static Admin UI paths (`/_`, `/_/*`, `/favicon.ico`, `/api/logs`) are automatica
 | `POST` | `/api/webhooks/:id/test` | `Admin` | Send a test payload to a webhook |
 | `DELETE` | `/api/webhooks/:id` | `Admin` | Delete a webhook |
 | `POST` | `/api/sql` | `Admin` | Execute raw SQL against PostgreSQL (`{ "query": "SELECT ..." }`) |
+| `GET` | `/api/system/update/check` | `Admin` | Check latest GitHub Release (`?to=<tag>`), checksum availability, and binary writability |
+| `POST` | `/api/system/update/apply` | `Admin` | Verify (`{ "dry_run": true }`) or atomically update binary (`{ "to": "", "dry_run": false }`) with fail-closed SHA-256 check |

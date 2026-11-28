@@ -56,7 +56,8 @@ Global / Serve Flags:
 
 Update Flags:
       --check              Only check if a newer release is available
-      --to <tag>           Update or rollback to a specific release tag (e.g. v0.11.0)
+      --dry-run            Download and verify SHA-256 & binary without replacing the executable
+      --to <tag>           Update or rollback to a specific release tag (e.g. v0.12.15)
 `, config.Version)
 }
 
@@ -96,9 +97,10 @@ func main() {
 	case "update":
 		fs := flag.NewFlagSet("update", flag.ExitOnError)
 		checkOnly := fs.Bool("check", false, "Only check for updates")
+		dryRun := fs.Bool("dry-run", false, "Download and verify SHA-256 without replacing binary")
 		targetTag := fs.String("to", "", "Target release tag")
 		_ = fs.Parse(cmdArgs)
-		if err := runUpdateCommand(*checkOnly, *targetTag); err != nil {
+		if err := runUpdateCommand(*checkOnly, *dryRun, *targetTag); err != nil {
 			fmt.Fprintf(os.Stderr, "update error: %v\n", err)
 			os.Exit(1)
 		}

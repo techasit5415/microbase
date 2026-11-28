@@ -1,0 +1,267 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import {
+		ArrowUpCircle,
+		CheckCircle2,
+		ExternalLink,
+		FlaskConical,
+		RefreshCw,
+		ShieldAlert
+	} from '@lucide/svelte';
+	import { apiRequest } from '#lib/api/client.ts';
+	import { confirmAction } from '#lib/stores/confirm.svelte.ts';
+	import { toast } from '#lib/stores/toast.svelte.ts';
+
+	interface UpdateCheckResult {
+		current_version: string;
+		latest_version: string;
+		update_available: boolean;
+		asset_name: string;
+		has_checksum: boolean;
+		release_url: string;
+		published_at?: string;
+		release_notes?: string;
+		os: string;
+		arch: string;
+		executable_path?: string;
+		writable: boolean;
+	}
+
+	interface UpdateApplyResult {
+		dry_run: boolean;
+		updated: boolean;
+		requires_restart: boolean;
+		current_version: string;
+		target_version: string;
+		asset_name: string;
+		sha256: string;
+		binary_size: number;
+		executable_path?: string;
+		writable: boolean;
+		steps: string[];
+	}
+
+	let checking = $state(false);
+	let runningDry = $state(false);
+	let applying = $state(false);
+	let targetTag = $state('');
+	let checkInfo = $state<UpdateCheckResult | null>(null);
+	let lastResult = $state<UpdateApplyResult | null>(null);
+	let errorMsg = $state('');
+
+	async function checkUpdate() {
+		checking = true;
+		errorMsg = '';
+		try {
+			const q = targetTag.trim() ? `?to=${encodeURIComponent(targetTag.trim())}` : '';
+			checkInfo = await apiRequest<UpdateCheckResult>(`/api/system/update/check${q}`);
+		} catch (err) {
+			errorMsg = err instanceof Error ? err.message : 'Failed to check for updates';
+			toast.error(errorMsg);
+		} finally {
+			checking = false;
+		}
+	}
+
+	async function runDryRun() {
+		runningDry = true;
+		errorMsg = '';
+		lastResult = null;
+		try {
+			const res = await apiRequest<UpdateApplyResult>('/api/system/update/apply', {
+				method: 'POST',
+				body: JSON.stringify({ to: targetTag.trim(), dry_run: true })
+			});
+			lastResult = res;
+			toast.success(`Dry-run verified ${res.target_version} (SHA-256 OK)`);
+		} catch (err) {
+			errorMsg = err instanceof Error ? err.message : 'Dry-run verification failed';
+			toast.error(errorMsg);
+		} finally {
+			runningDry = false;
+		}
+	}
+
+	async function applyUpdate() {
+		const target = targetTag.trim() || checkInfo?.latest_version || 'latest';
+		const ok = await confirmAction({
+			title: `Update Microbase to ${target}?`,
+			description:
+				'Microbase will download the release archive, verify its SHA-256 checksum against checksums.txt, and atomically replace the server binary. You will need to restart Microbase to activate the new version.',
+			confirmLabel: 'Update Now'
+		});
+		if (!ok) return;
+
+		applying = true;
+		errorMsg = '';
+		lastResult = null;
+		try {
+			const res = await apiRequest<UpdateApplyResult>('/api/system/update/apply', {
+				method: 'POST',
+				body: JSON.stringify({ to: targetTag.trim(), dry_run: false })
+			});
+			lastResult = res;
+			if (res.updated) {
+				toast.success(`Updated binary to ${res.target_version} — restart Microbase to apply`);
+			} else {
+				toast.success('Already up to date');
+			}
+		} catch (err) {
+			errorMsg = err instanceof Error ? err.message : 'Update failed';
+			toast.error(errorMsg);
+		} finally {
+			applying = false;
+		}
+	}
+
+	onMount(() => {
+		checkUpdate();
+	});
+</script>
+
+<section class="rounded-xl border border-border bg-card p-6 shadow-xs">
+	<div class="flex flex-wrap items-start justify-between gap-3">
+		<div>
+			<div class="flex items-center gap-2">
+				<ArrowUpCircle class="h-4 w-4 text-primary" />
+				<h2 class="text-base font-semibold text-foreground">System Update</h2>
+				{#if checkInfo}
+					{#if checkInfo.update_available}
+						<span class="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-600 dark:text-amber-400">
+							Update available: {checkInfo.latest_version}
+						</span>
+					{:else}
+						<span class="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+							Up to date
+						</span>
+					{/if}
+				{/if}
+			</div>
+			<p class="mt-1 text-xs text-muted-foreground">
+				Check GitHub Releases, run a fail-closed SHA-256 dry-run check, or atomically update the Microbase binary.
+			</p>
+		</div>
+
+		<button
+			type="button"
+			onclick={checkUpdate}
+			disabled={checking || runningDry || applying}
+			class="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition hover:bg-accent disabled:opacity-50"
+		>
+			<RefreshCw class="h-3.5 w-3.5 {checking ? 'animate-spin' : ''}" />
+			{checking ? 'Checking...' : 'Check for updates'}
+		</button>
+	</div>
+
+	{#if checkInfo}
+		<div class="mt-4 grid grid-cols-1 gap-3 rounded-lg border border-border bg-muted/30 p-3.5 text-xs sm:grid-cols-3">
+			<div>
+				<div class="text-muted-foreground">Current version</div>
+				<div class="mt-0.5 font-mono font-semibold text-foreground">{checkInfo.current_version}</div>
+			</div>
+			<div>
+				<div class="text-muted-foreground">Latest release</div>
+				<div class="mt-0.5 flex items-center gap-1.5 font-mono font-semibold text-foreground">
+					<span>{checkInfo.latest_version}</span>
+					{#if checkInfo.release_url}
+						<a
+							href={checkInfo.release_url}
+							target="_blank"
+							rel="noreferrer"
+							class="text-primary hover:underline"
+							title="View GitHub Release"
+						>
+							<ExternalLink class="h-3.5 w-3.5" />
+						</a>
+					{/if}
+				</div>
+			</div>
+			<div>
+				<div class="text-muted-foreground">Platform / Binary</div>
+				<div class="mt-0.5 font-mono text-foreground">
+					{checkInfo.os}/{checkInfo.arch}
+					<span class="ml-1 text-[11px] {checkInfo.writable ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}">
+						({checkInfo.writable ? 'writable' : 'read-only'})
+					</span>
+				</div>
+			</div>
+		</div>
+
+		{#if !checkInfo.writable}
+			<div class="mt-3 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300">
+				<ShieldAlert class="mt-0.5 h-4 w-4 shrink-0" />
+				<span>
+					Executable path <code class="font-mono">{checkInfo.executable_path || '(unknown)'}</code> is not writable by the running process. You can still run <strong>Dry-Run Verify</strong>, or update via Docker image / <code class="font-mono">sudo microbase update</code>.
+				</span>
+			</div>
+		{/if}
+	{/if}
+
+	<div class="mt-4 flex flex-wrap items-end gap-2.5">
+		<div class="min-w-[180px] flex-1">
+			<label for="update-target-tag" class="block text-xs font-medium text-muted-foreground">
+				Target tag (optional, leave empty for latest)
+			</label>
+			<input
+				id="update-target-tag"
+				type="text"
+				bind:value={targetTag}
+				placeholder={checkInfo?.latest_version || 'v0.12.15'}
+				class="mt-1 w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+			/>
+		</div>
+
+		<button
+			type="button"
+			onclick={runDryRun}
+			disabled={checking || runningDry || applying}
+			class="inline-flex items-center gap-1.5 rounded-md border border-border bg-secondary px-3.5 py-1.5 text-xs font-medium text-secondary-foreground transition hover:bg-secondary/80 disabled:opacity-50"
+		>
+			<FlaskConical class="h-3.5 w-3.5" />
+			{runningDry ? 'Verifying dry-run...' : 'Dry-Run Verify'}
+		</button>
+
+		<button
+			type="button"
+			onclick={applyUpdate}
+			disabled={checking || runningDry || applying || (checkInfo !== null && !checkInfo.writable) || (checkInfo !== null && !checkInfo.update_available && !targetTag.trim())}
+			class="inline-flex items-center gap-1.5 rounded-md bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground transition hover:bg-primary/90 disabled:opacity-50"
+		>
+			<ArrowUpCircle class="h-3.5 w-3.5" />
+			{applying ? 'Updating...' : 'Update Now'}
+		</button>
+	</div>
+
+	{#if errorMsg}
+		<div class="mt-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
+			{errorMsg}
+		</div>
+	{/if}
+
+	{#if lastResult}
+		<div class="mt-4 rounded-lg border border-border bg-muted/40 p-3.5 text-xs">
+			<div class="flex items-center justify-between gap-2 font-medium text-foreground">
+				<span class="inline-flex items-center gap-1.5">
+					<CheckCircle2 class="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+					{lastResult.dry_run
+						? `Dry-Run Passed (${lastResult.target_version}) — Binary untouched`
+						: lastResult.updated
+							? `Updated to ${lastResult.target_version} — Restart Microbase to apply`
+							: 'Already up to date'}
+				</span>
+				{#if lastResult.sha256}
+					<span class="font-mono text-[11px] text-muted-foreground">
+						SHA-256: {lastResult.sha256.slice(0, 16)}…
+					</span>
+				{/if}
+			</div>
+			{#if lastResult.steps?.length}
+				<ul class="mt-2 space-y-1 font-mono text-[11px] text-muted-foreground">
+					{#each lastResult.steps as step (step)}
+						<li>✓ {step}</li>
+					{/each}
+				</ul>
+			{/if}
+		</div>
+	{/if}
+</section>

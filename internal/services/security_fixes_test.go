@@ -181,3 +181,24 @@ func TestEncryptDecryptSecretAtRest(t *testing.T) {
 		t.Fatalf("expected ErrEncryptionKeyRequired, got %v", err)
 	}
 }
+
+func TestUpdaterSemverAndExecutableCheck(t *testing.T) {
+	if CompareSemver("v0.12.15", "v0.12.14") != 1 {
+		t.Fatalf("expected v0.12.15 > v0.12.14")
+	}
+	if CompareSemver("v0.12.14", "v0.12.14") != 0 {
+		t.Fatalf("expected v0.12.14 == v0.12.14")
+	}
+	if CompareSemver("v0.12.13", "v0.12.14") != -1 {
+		t.Fatalf("expected v0.12.13 < v0.12.14")
+	}
+	if !looksLikeExecutable([]byte{0x7f, 'E', 'L', 'F', 0x02}) {
+		t.Fatalf("expected ELF header accepted")
+	}
+	if !looksLikeExecutable([]byte{'M', 'Z', 0x90, 0x00}) {
+		t.Fatalf("expected PE/MZ header accepted")
+	}
+	if looksLikeExecutable([]byte("<!DOCTYPE html>")) {
+		t.Fatalf("expected HTML payload rejected as executable")
+	}
+}
