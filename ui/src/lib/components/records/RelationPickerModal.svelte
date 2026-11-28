@@ -85,8 +85,18 @@
 		toast.success(`Copied ${id}`);
 	}
 
+	let tooltipCloseTimer: ReturnType<typeof setTimeout> | null = null;
+
+	function cancelHideTooltip() {
+		if (tooltipCloseTimer) {
+			clearTimeout(tooltipCloseTimer);
+			tooltipCloseTimer = null;
+		}
+	}
+
 	function showRecordTooltip(e: MouseEvent, rec: RecordRow | undefined) {
 		if (!rec) return;
+		cancelHideTooltip();
 		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		const clean: Record<string, unknown> = {};
 		for (const [k, v] of Object.entries(rec)) {
@@ -95,13 +105,17 @@
 		}
 		hoveredTooltip = {
 			json: JSON.stringify(clean, null, 2),
-			x: Math.min(window.innerWidth - 340, Math.max(16, rect.left)),
-			y: rect.bottom + 8
+			x: Math.min(window.innerWidth - 400, Math.max(16, rect.left)),
+			y: Math.min(window.innerHeight - 296, rect.bottom + 4)
 		};
 	}
 
 	function hideRecordTooltip() {
-		hoveredTooltip = null;
+		cancelHideTooltip();
+		tooltipCloseTimer = setTimeout(() => {
+			hoveredTooltip = null;
+			tooltipCloseTimer = null;
+		}, 200);
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
@@ -274,10 +288,24 @@
 	<!-- Floating JSON Record Preview Tooltip (triggered by hovering Eye icon) -->
 	{#if hoveredTooltip}
 		<div
+			role="tooltip"
+			onmouseenter={cancelHideTooltip}
+			onmouseleave={hideRecordTooltip}
 			style="left: {hoveredTooltip.x}px; top: {hoveredTooltip.y}px;"
-			class="pointer-events-none fixed z-70 max-h-72 w-96 overflow-hidden rounded-lg border border-zinc-700 bg-zinc-900 p-3 text-zinc-100 shadow-2xl"
+			class="pointer-events-auto fixed z-70 flex max-h-72 w-96 flex-col overflow-hidden rounded-lg border border-zinc-700 bg-zinc-900 text-zinc-100 shadow-2xl"
 		>
-			<JsonHighlight json={hoveredTooltip.json} class="max-h-64 overflow-auto" />
+			<div class="flex shrink-0 items-center justify-between border-b border-zinc-800 px-3 py-1.5 text-[11px] text-zinc-400">
+				<span>Record JSON</span>
+				<button
+					type="button"
+					onclick={(e) => copyId(e, hoveredTooltip?.json || '')}
+					class="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-300 transition hover:bg-zinc-800 hover:text-white"
+				>
+					<Copy class="h-3 w-3" />
+					Copy
+				</button>
+			</div>
+			<JsonHighlight json={hoveredTooltip.json} class="min-h-0 flex-1 overflow-auto p-3" />
 		</div>
 	{/if}
 {/if}
