@@ -129,26 +129,63 @@
 		};
 	}
 
-	let filtered = $derived(logs);
+	function formatMinuteKey(ts: string): string {
+		const d = new Date(ts);
+		return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+	}
+
+	let selectedBucket = $state<string | null>(null);
+	let hoveredBar = $state<{
+		label: string;
+		ok: number;
+		warn: number;
+		err: number;
+		total: number;
+	} | null>(null);
+
+	let filtered = $derived.by(() => {
+		if (!selectedBucket) return logs;
+		return logs.filter((row) => formatMinuteKey(row.timestamp) === selectedBucket);
+	});
 
 	let chartBars = $derived.by(() => {
-		const buckets: { label: string; ok: number; err: number; total: number }[] = [];
-		const byMinute = new Map<string, { ok: number; err: number }>();
-		for (const row of filtered) {
-			const d = new Date(row.timestamp);
-			const key = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-			const cur = byMinute.get(key) ?? { ok: 0, err: 0 };
-			if (row.status >= 400) cur.err += 1;
+		const buckets: { label: string; ok: number; warn: number; err: number; total: number }[] = [];
+		const byMinute = new Map<string, { ok: number; warn: number; err: number }>();
+		for (const row of logs) {
+			const key = formatMinuteKey(row.timestamp);
+			const cur = byMinute.get(key) ?? { ok: 0, warn: 0, err: 0 };
+			if (row.status >= 500) cur.err += 1;
+			else if (row.status >= 400) cur.warn += 1;
 			else cur.ok += 1;
 			byMinute.set(key, cur);
 		}
 		for (const [label, v] of Array.from(byMinute.entries()).reverse().slice(-24)) {
-			buckets.push({ label, ok: v.ok, err: v.err, total: v.ok + v.err });
+			buckets.push({ label, ok: v.ok, warn: v.warn, err: v.err, total: v.ok + v.warn + v.err });
 		}
 		return buckets;
 	});
 
+	let chartSummary = $derived.by(() => {
+		let ok = 0;
+		let warn = 0;
+		let err = 0;
+		for (const b of chartBars) {
+			ok += b.ok;
+			warn += b.warn;
+			err += b.err;
+		}
+		return { ok, warn, err, total: ok + warn + err };
+	});
+
 	let maxBar = $derived(Math.max(1, ...chartBars.map((b) => b.total)));
+
+	function toggleQuickLevelFilter(levelKeyword: 'WARN' | 'ERROR') {
+		const next = filter.trim().toUpperCase() === levelKeyword ? '' : levelKeyword;
+		filter = next;
+		selectedBucket = null;
+		page = 1;
+		loadLogs(1, perPage, next);
+	}
 
 	function formatExecTime(row: LogEntry): string {
 		if (typeof row.exec_time_ms === 'number' && row.exec_time_ms > 0) {
@@ -287,6 +324,9 @@
 
 			const res = await apiRequest<LogsPageResponse>(`/api/logs?${params.toString()}`);
 			logs = res.items ?? [];
+			if (selectedBucket && !logs.some((r) => formatMinuteKey(r.timestamp) === selectedBucket)) {
+				selectedBucket = null;
+			}
 			totalItems = typeof res.total_items === 'number' ? res.total_items : logs.length;
 			page = typeof res.page === 'number' ? res.page : targetPage;
 			refreshGen += 1;
@@ -397,18 +437,105 @@
 		</div>
 
 		{#if chartBars.length > 0}
-			<div class="flex h-16 items-end gap-1 rounded-md border border-border bg-background/70 px-3 pt-2 pb-1">
-				{#each chartBars as bar (bar.label)}
-					<div
-						class="group relative flex h-full flex-1 flex-col justify-end"
-						title="{bar.label} — {bar.total} reqs ({bar.ok} ok, {bar.err} err)"
-					>
-						<div
-							class="w-full rounded-t-xs transition-all {bar.err > 0 ? 'bg-amber-500/80' : 'bg-emerald-500/75'} group-hover:opacity-100"
-							style="height: {Math.max(12, Math.round((bar.total / maxBar) * 100))}%;"
-						></div>
+			<div class="rounded-lg border border-border bg-background/70 px-3.5 py-2.5">
+				<!-- Legend + Quick Filters + Active Hover Readout -->
+				<div class="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+					<div class="flex flex-wrap items-center gap-2">
+						<span class="font-medium text-muted-foreground">Traffic ({chartSummary.total})</span>
+						<span class="inline-flex items-center gap-1 rounded bg-emerald-500/10 px-1.5 py-0.5 font-mono text-emerald-700 dark:text-emerald-400">
+							<span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
+							2xx/3xx: {chartSummary.ok}
+						</span>
+						<button
+							type="button"
+							onclick={() => toggleQuickLevelFilter('WARN')}
+							title="Filter WARN (4xx) logs"
+							class="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-mono transition {filter.trim().toUpperCase() === 'WARN'
+								? 'bg-amber-500 text-zinc-950 font-semibold'
+								: 'bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-400'}"
+						>
+							<span class="h-1.5 w-1.5 rounded-full {filter.trim().toUpperCase() === 'WARN' ? 'bg-zinc-950' : 'bg-amber-500'}"></span>
+							4xx: {chartSummary.warn}
+						</button>
+						<button
+							type="button"
+							onclick={() => toggleQuickLevelFilter('ERROR')}
+							title="Filter ERROR (5xx) logs"
+							class="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-mono transition {filter.trim().toUpperCase() === 'ERROR'
+								? 'bg-destructive text-white font-semibold'
+								: 'bg-destructive/10 text-destructive hover:bg-destructive/20'}"
+						>
+							<span class="h-1.5 w-1.5 rounded-full {filter.trim().toUpperCase() === 'ERROR' ? 'bg-white' : 'bg-destructive'}"></span>
+							5xx: {chartSummary.err}
+						</button>
+						{#if selectedBucket}
+							<button
+								type="button"
+								onclick={() => (selectedBucket = null)}
+								class="inline-flex cursor-pointer items-center gap-1 rounded border border-border bg-muted px-2 py-0.5 font-mono text-foreground transition hover:bg-accent"
+							>
+								<span>Time: {selectedBucket}</span>
+								<X class="h-3 w-3" />
+							</button>
+						{/if}
 					</div>
-				{/each}
+
+					<div class="font-mono text-muted-foreground">
+						{#if hoveredBar}
+							<span class="text-foreground font-semibold">{hoveredBar.label}</span>
+							<span> · {hoveredBar.total} reqs (</span><span class="text-emerald-600 dark:text-emerald-400">{hoveredBar.ok} ok</span>{#if hoveredBar.warn > 0}<span>, </span><span class="text-amber-600 dark:text-amber-400">{hoveredBar.warn} 4xx</span>{/if}{#if hoveredBar.err > 0}<span>, </span><span class="text-destructive">{hoveredBar.err} 5xx</span>{/if}<span>)</span>
+						{:else}
+							<span>Click a bar to filter by minute · peak {maxBar}/min</span>
+						{/if}
+					</div>
+				</div>
+
+				<!-- Stacked Bars -->
+				<div class="relative flex h-16 items-end gap-1 border-b border-border/70 pb-1">
+					<div class="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-border/50"></div>
+					{#each chartBars as bar (bar.label)}
+						{@const isSelected = selectedBucket === bar.label}
+						{@const dimmed = selectedBucket !== null && !isSelected}
+						{@const barPct = Math.max(10, Math.round((bar.total / maxBar) * 100))}
+						{@const errPct = bar.total > 0 ? (bar.err / bar.total) * 100 : 0}
+						{@const warnPct = bar.total > 0 ? (bar.warn / bar.total) * 100 : 0}
+						{@const okPct = bar.total > 0 ? (bar.ok / bar.total) * 100 : 0}
+						<button
+							type="button"
+							onclick={() => (selectedBucket = isSelected ? null : bar.label)}
+							onmouseenter={() => (hoveredBar = bar)}
+							onmouseleave={() => {
+								if (hoveredBar?.label === bar.label) hoveredBar = null;
+							}}
+							aria-label="{bar.label}: {bar.total} requests ({bar.ok} ok, {bar.warn} 4xx, {bar.err} 5xx)"
+							class="group relative flex h-full flex-1 cursor-pointer flex-col justify-end rounded-t-xs transition-opacity {dimmed ? 'opacity-35 hover:opacity-80' : 'opacity-95 hover:opacity-100'}"
+						>
+							<div
+								class="flex w-full flex-col overflow-hidden rounded-t-xs transition-all {isSelected ? 'ring-2 ring-foreground/80 ring-offset-1 ring-offset-background' : ''}"
+								style="height: {barPct}%;"
+							>
+								{#if bar.err > 0}
+									<div class="w-full bg-destructive" style="height: {errPct}%; min-height: 3px;"></div>
+								{/if}
+								{#if bar.warn > 0}
+									<div class="w-full bg-amber-500" style="height: {warnPct}%; min-height: 3px;"></div>
+								{/if}
+								{#if bar.ok > 0}
+									<div class="w-full bg-emerald-500/85" style="height: {okPct}%; min-height: 3px;"></div>
+								{/if}
+							</div>
+						</button>
+					{/each}
+				</div>
+
+				<!-- X-Axis Time Labels -->
+				<div class="mt-1 flex items-center justify-between font-mono text-[10px] text-muted-foreground">
+					<span>{chartBars[0]?.label}</span>
+					{#if chartBars.length >= 5}
+						<span>{chartBars[Math.floor(chartBars.length / 2)]?.label}</span>
+					{/if}
+					<span>{chartBars[chartBars.length - 1]?.label}</span>
+				</div>
 			</div>
 		{/if}
 	</header>
