@@ -1,8 +1,8 @@
 # Stage 1: Build SvelteKit Admin UI
-FROM --platform=$BUILDPLATFORM node:22-alpine AS ui-builder
+FROM --platform=$BUILDPLATFORM node:24-alpine AS ui-builder
 WORKDIR /src/ui
 COPY ui/package.json ui/package-lock.json ./
-RUN npm install --no-audit --no-fund
+RUN npm ci --no-audit --no-fund
 COPY ui/ ./
 RUN npm run build
 
