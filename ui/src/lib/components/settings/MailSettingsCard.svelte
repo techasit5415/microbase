@@ -13,6 +13,7 @@
 	let hasPassword = $state(false);
 	let senderName = $state('Microbase');
 	let senderAddress = $state('noreply@microbase.dev');
+	let managedByConfig = $state(false);
 	let testTo = $state('');
 	let saving = $state(false);
 	let testing = $state(false);
@@ -27,6 +28,7 @@
 				has_password: boolean;
 				sender_name: string;
 				sender_address: string;
+				managed_by_config?: boolean;
 			}>('/api/settings/mail');
 			enabled = Boolean(res.enabled);
 			host = res.host ?? '';
@@ -35,6 +37,7 @@
 			hasPassword = Boolean(res.has_password);
 			senderName = res.sender_name || 'Microbase';
 			senderAddress = res.sender_address || '';
+			managedByConfig = Boolean(res.managed_by_config);
 		} catch {
 			// Ignore
 		}
@@ -90,10 +93,22 @@
 				Mail Settings (SMTP)
 			</h2>
 			<p class="mt-0.5 text-xs text-muted-foreground">
-				Configure SMTP server for verification, password reset, and alert emails.
+				{#if managedByConfig}
+					Managed via <code class="rounded bg-muted px-1">microbase.conf</code> (read-only in Admin UI; edit the config file and restart to change).
+				{:else}
+					Configure SMTP server for verification, password reset, and alert emails.
+				{/if}
 			</p>
 		</div>
-		<Switch checked={enabled} onChange={(v) => (enabled = v)} />
+		<div class="flex items-center gap-2.5">
+			{#if managedByConfig}
+				<span class="rounded bg-amber-500/15 px-2.5 py-1 font-mono text-xs font-medium text-amber-700 dark:text-amber-400">
+					Managed via microbase.conf
+				</span>
+			{:else}
+				<Switch checked={enabled} onChange={(v) => (enabled = v)} />
+			{/if}
+		</div>
 	</div>
 
 	{#if enabled}
@@ -135,10 +150,12 @@
 		</div>
 	{/if}
 
-	<div class="flex justify-end border-t border-border pt-3">
-		<button type="button" disabled={saving} onclick={handleSave} class="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-foreground px-4 py-2 text-xs font-semibold text-background hover:opacity-90 disabled:opacity-50">
-			<Save class="h-3.5 w-3.5" />
-			{saving ? 'Saving...' : 'Save Mail Settings'}
-		</button>
-	</div>
+	{#if !managedByConfig}
+		<div class="flex justify-end border-t border-border pt-3">
+			<button type="button" disabled={saving} onclick={handleSave} class="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-foreground px-4 py-2 text-xs font-semibold text-background hover:opacity-90 disabled:opacity-50">
+				<Save class="h-3.5 w-3.5" />
+				{saving ? 'Saving...' : 'Save Mail Settings'}
+			</button>
+		</div>
+	{/if}
 </section>

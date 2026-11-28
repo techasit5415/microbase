@@ -14,6 +14,7 @@
 		has_secret: boolean;
 		force_path_style: boolean;
 		backend: string;
+		managed_by_config?: boolean;
 	}
 
 	let enabled = $state(false);
@@ -25,6 +26,7 @@
 	let hasSecret = $state(false);
 	let forcePathStyle = $state(true);
 	let backend = $state('local');
+	let managedByConfig = $state(false);
 	let saving = $state(false);
 
 	onMount(async () => {
@@ -38,6 +40,7 @@
 			hasSecret = Boolean(res.has_secret);
 			forcePathStyle = Boolean(res.force_path_style);
 			backend = res.backend || 'local';
+			managedByConfig = Boolean(res.managed_by_config);
 		} catch {
 			// Ignore on initial load
 		}
@@ -88,14 +91,25 @@
 				Files Storage (S3 / R2 / MinIO)
 			</h2>
 			<p class="mt-0.5 text-xs text-muted-foreground">
-				Use local filesystem by default or connect an S3-compatible bucket (hot-swappable without restart).
+				{#if managedByConfig}
+					Managed via <code class="rounded bg-muted px-1">microbase.conf</code> (read-only in Admin UI; edit the config file and restart to change).
+				{:else}
+					Use local filesystem by default or connect an S3-compatible bucket (hot-swappable without restart).
+				{/if}
 			</p>
 		</div>
 		<div class="flex items-center gap-2.5">
+			{#if managedByConfig}
+				<span class="rounded bg-amber-500/15 px-2.5 py-1 font-mono text-xs font-medium text-amber-700 dark:text-amber-400">
+					Managed via microbase.conf
+				</span>
+			{/if}
 			<span class="rounded border border-border bg-muted px-2 py-0.5 font-mono text-xs uppercase">
 				{backend}
 			</span>
-			<Switch checked={enabled} onChange={(v) => (enabled = v)} />
+			{#if !managedByConfig}
+				<Switch checked={enabled} onChange={(v) => (enabled = v)} />
+			{/if}
 		</div>
 	</div>
 
@@ -168,15 +182,17 @@
 		</div>
 	{/if}
 
-	<div class="flex justify-end border-t border-border pt-3">
-		<button
-			type="button"
-			disabled={saving}
-			onclick={handleSave}
-			class="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-foreground px-4 py-2 text-xs font-medium text-background transition hover:opacity-90 disabled:opacity-50"
-		>
-			<Save class="h-3.5 w-3.5" />
-			{saving ? 'Testing & Saving...' : 'Save S3 Settings'}
-		</button>
-	</div>
+	{#if !managedByConfig}
+		<div class="flex justify-end border-t border-border pt-3">
+			<button
+				type="button"
+				disabled={saving}
+				onclick={handleSave}
+				class="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-foreground px-4 py-2 text-xs font-medium text-background transition hover:opacity-90 disabled:opacity-50"
+			>
+				<Save class="h-3.5 w-3.5" />
+				{saving ? 'Testing & Saving...' : 'Save S3 Settings'}
+			</button>
+		</div>
+	{/if}
 </section>

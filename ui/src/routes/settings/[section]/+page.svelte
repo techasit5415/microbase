@@ -93,6 +93,7 @@
 	let redisUrl = $state('');
 	let savingRedis = $state(false);
 	let webhooks = $state<WebhookRow[]>([]);
+	let redisManagedByConfig = $state(false);
 	let hookProvider = $state<'discord' | 'fcm' | 'generic'>('discord');
 	let hookSecret = $state('');
 	let hookHeadersJson = $state('');
@@ -140,8 +141,9 @@
 			health = null;
 		}
 		try {
-			const r = await apiRequest<{ redis_url: string }>('/api/settings/redis');
+			const r = await apiRequest<{ redis_url: string; managed_by_config?: boolean }>('/api/settings/redis');
 			redisUrl = r.redis_url ?? '';
+			redisManagedByConfig = Boolean(r.managed_by_config);
 		} catch {
 			// ignore
 		}
@@ -413,27 +415,41 @@
 
 						<!-- Redis Cache URL -->
 						<form onsubmit={saveRedis} class="rounded-md border border-border bg-card p-5">
-							<div class="mb-3 flex items-center gap-2">
-								<Database class="h-4 w-4 text-muted-foreground" />
-								<h2 class="text-sm font-semibold">Redis Cache URL</h2>
+							<div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+								<div class="flex items-center gap-2">
+									<Database class="h-4 w-4 text-muted-foreground" />
+									<h2 class="text-sm font-semibold">Redis Cache URL</h2>
+								</div>
+								{#if redisManagedByConfig}
+									<span class="rounded bg-amber-500/15 px-2.5 py-1 font-mono text-xs font-medium text-amber-700 dark:text-amber-400">
+										Managed via microbase.conf
+									</span>
+								{/if}
 							</div>
 							<p class="mb-3 text-xs text-muted-foreground">
-								Enter a Redis URL to hot-swap cache & rate limiting to Redis immediately, or leave empty to use In-Memory cache.
+								{#if redisManagedByConfig}
+									Managed via <code class="rounded bg-muted px-1">microbase.conf</code> (read-only in Admin UI; edit the config file and restart to change).
+								{:else}
+									Enter a Redis URL to hot-swap cache & rate limiting to Redis immediately, or leave empty to use In-Memory cache.
+								{/if}
 							</p>
 							<div class="flex flex-col gap-2.5 sm:flex-row">
 								<input
 									type="text"
 									bind:value={redisUrl}
+									disabled={redisManagedByConfig}
 									placeholder="redis://localhost:6379/0 (leave blank for In-Memory)"
-									class="min-w-0 flex-1 rounded-md border border-input bg-background px-3.5 py-2 font-mono text-xs outline-none focus:border-ring"
+									class="min-w-0 flex-1 rounded-md border border-input bg-background px-3.5 py-2 font-mono text-xs outline-none focus:border-ring disabled:opacity-60"
 								/>
-								<button
-									type="submit"
-									disabled={savingRedis}
-									class="cursor-pointer rounded-md bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition hover:opacity-90 disabled:opacity-50"
-								>
-									{savingRedis ? 'Connecting...' : 'Save & Connect'}
-								</button>
+								{#if !redisManagedByConfig}
+									<button
+										type="submit"
+										disabled={savingRedis}
+										class="cursor-pointer rounded-md bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition hover:opacity-90 disabled:opacity-50"
+									>
+										{savingRedis ? 'Connecting...' : 'Save & Connect'}
+									</button>
+								{/if}
 							</div>
 						</form>
 					{:else if activeSection === 'mail'}
