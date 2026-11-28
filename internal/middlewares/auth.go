@@ -9,29 +9,51 @@ import (
 	"github.com/techasit5415/microbase/internal/services"
 )
 
-const contextUserKey = "auth_claims"
+const (
+	contextUserKey         = "auth_claims"
+	AdminSessionCookieName = "mb_admin_token"
+)
 
-func extractBearerToken(c echo.Context) string {
+func isSafeHTTPMethod(m string) bool {
+	return m == http.MethodGet || m == http.MethodHead || m == http.MethodOptions
+}
+
+func extractToken(c echo.Context) (string, bool) {
 	header := c.Request().Header.Get("Authorization")
 	if strings.HasPrefix(header, "Bearer ") {
-		return strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
+		return strings.TrimSpace(strings.TrimPrefix(header, "Bearer ")), false
 	}
 	// Only allow ?token= query parameter on SSE realtime stream (EventSource cannot set custom headers).
 	if c.Request().URL.Path == "/api/realtime" {
 		if q := strings.TrimSpace(c.QueryParam("token")); q != "" {
-			return q
+			return q, false
 		}
 	}
-	return ""
+	if cookie, err := c.Cookie(AdminSessionCookieName); err == nil {
+		if val := strings.TrimSpace(cookie.Value); val != "" {
+			return val, true
+		}
+	}
+	return "", false
 }
 
-// RequireAuth validates the Bearer JWT token and attaches AuthClaims to the request context.
+func csrfCheckFailed(c echo.Context, fromCookie bool) bool {
+	if !fromCookie || isSafeHTTPMethod(c.Request().Method) {
+		return false
+	}
+	return !strings.EqualFold(strings.TrimSpace(c.Request().Header.Get("X-Requested-With")), "Microbase")
+}
+
+// RequireAuth validates the Bearer JWT token (or HttpOnly admin cookie) and attaches AuthClaims to the request context.
 func RequireAuth(authSvc *services.AuthService) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
-			tokenStr := extractBearerToken(c)
+			tokenStr, fromCookie := extractToken(c)
 			if tokenStr == "" {
 				return response.Error(c, http.StatusUnauthorized, "UNAUTHORIZED", "missing bearer token")
+			}
+			if csrfCheckFailed(c, fromCookie) {
+				return response.Error(c, http.StatusForbidden, "CSRF_FAILED", "missing required X-Requested-With header for cookie-authenticated request")
 			}
 
 			claims, err := authSvc.ParseToken(tokenStr)
@@ -48,13 +70,16 @@ func RequireAuth(authSvc *services.AuthService) echo.MiddlewareFunc {
 	}
 }
 
-// RequireSuperuser validates the Bearer JWT token and enforces that the caller has Role == "superuser".
+// RequireSuperuser validates the Bearer JWT token (or HttpOnly admin cookie) and enforces that the caller has Role == "superuser".
 func RequireSuperuser(authSvc *services.AuthService) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
-			tokenStr := extractBearerToken(c)
+			tokenStr, fromCookie := extractToken(c)
 			if tokenStr == "" {
 				return response.Error(c, http.StatusUnauthorized, "UNAUTHORIZED", "superuser authentication required")
+			}
+			if csrfCheckFailed(c, fromCookie) {
+				return response.Error(c, http.StatusForbidden, "CSRF_FAILED", "missing required X-Requested-With header for cookie-authenticated request")
 			}
 
 			claims, err := authSvc.ParseToken(tokenStr)
@@ -83,11 +108,11 @@ func GetAuthClaims(c echo.Context) *services.AuthClaims {
 	return claims
 }
 
-// OptionalAuth parses a Bearer JWT if present and attaches AuthClaims, allowing anonymous access otherwise.
+// OptionalAuth parses a Bearer JWT (or HttpOnly admin cookie) if present and attaches AuthClaims, allowing anonymous access otherwise.
 func OptionalAuth(authSvc *services.AuthService) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
-			if tokenStr := extractBearerToken(c); tokenStr != "" {
+			if tokenStr, fromCookie := extractToken(c); tokenStr != "" && !csrfCheckFailed(c, fromCookie) {
 				if claims, err := authSvc.ParseToken(tokenStr); err == nil {
 					if authSvc.VerifySession(c.Request().Context(), claims) == nil {
 						c.Set(contextUserKey, claims)

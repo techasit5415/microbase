@@ -101,9 +101,14 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 		var savedS3 *storage.S3Config
 		var rawS3 string
 		if err := pool.QueryRow(context.Background(), `SELECT value FROM _settings WHERE key = 's3_config'`).Scan(&rawS3); err == nil && rawS3 != "" {
-			var cfg storage.S3Config
-			if json.Unmarshal([]byte(rawS3), &cfg) == nil {
-				savedS3 = &cfg
+			var s3Cfg storage.S3Config
+			if json.Unmarshal([]byte(rawS3), &s3Cfg) == nil {
+				if dec, decErr := services.DecryptSecret(s3Cfg.SecretKey); decErr != nil {
+					slog.Error("failed to decrypt saved s3 secret_key", "error", decErr)
+				} else {
+					s3Cfg.SecretKey = dec
+					savedS3 = &s3Cfg
+				}
 			}
 		}
 		storageDir := "./storage"
@@ -187,6 +192,7 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 		api.GET("/superusers/status", superCtrl.Status)
 		api.POST("/superusers/setup", superCtrl.Setup)
 		api.POST("/superusers/login", superCtrl.Login)
+		api.POST("/superusers/logout", superCtrl.Logout)
 		api.POST("/superusers", superCtrl.Create, adminOnly)
 		api.PATCH("/superusers/:id", superCtrl.Update, adminOnly)
 		api.DELETE("/superusers/:id", superCtrl.Delete, adminOnly)

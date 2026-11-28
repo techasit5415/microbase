@@ -129,7 +129,16 @@ func (s *OAuthService) UpdateProvider(ctx context.Context, name string, req Upda
 	mapJSON, _ := json.Marshal(req.FieldMapping)
 	allowedJSON, _ := json.Marshal(req.AllowedClaims)
 
-	err := s.pool.QueryRow(ctx, `
+	encClientSecret, err := EncryptSecret(strings.TrimSpace(req.ClientSecret))
+	if err != nil {
+		return nil, fmt.Errorf("encrypt oauth client_secret: %w", err)
+	}
+	encAPIKey, err := EncryptSecret(strings.TrimSpace(req.ProfileAPIKey))
+	if err != nil {
+		return nil, fmt.Errorf("encrypt oauth profile_api_key: %w", err)
+	}
+
+	err = s.pool.QueryRow(ctx, `
 		UPDATE _oauth_providers
 		SET display_name = CASE WHEN $12 <> '' THEN $12 ELSE display_name END,
 			enabled = $2,
@@ -147,10 +156,10 @@ func (s *OAuthService) UpdateProvider(ctx context.Context, name string, req Upda
 			updated_at = NOW()
 		WHERE name = $1
 		RETURNING name, display_name, enabled, client_id, client_secret, issuer_url, auth_url, token_url, userinfo_url, profile_api_url, profile_api_key, scopes, field_mapping, allowed_claims`,
-		name, req.Enabled, strings.TrimSpace(req.ClientID), strings.TrimSpace(req.ClientSecret),
+		name, req.Enabled, strings.TrimSpace(req.ClientID), encClientSecret,
 		strings.TrimSpace(req.IssuerURL), strings.TrimSpace(req.AuthURL), strings.TrimSpace(req.TokenURL),
 		strings.TrimSpace(req.UserInfoURL), strings.TrimSpace(req.Scopes), mapJSON, allowedJSON,
-		strings.TrimSpace(req.DisplayName), strings.TrimSpace(req.ProfileAPIURL), strings.TrimSpace(req.ProfileAPIKey),
+		strings.TrimSpace(req.DisplayName), strings.TrimSpace(req.ProfileAPIURL), encAPIKey,
 	).Scan(&p.Name, &p.DisplayName, &p.Enabled, &p.ClientID, &secret, &p.IssuerURL, &p.AuthURL, &p.TokenURL, &p.UserInfoURL, &p.ProfileAPIURL, &apiKey, &p.Scopes, &rawMap, &rawAllowed)
 	_ = json.Unmarshal(rawMap, &p.FieldMapping)
 	_ = json.Unmarshal(rawAllowed, &p.AllowedClaims)
@@ -356,6 +365,20 @@ func (s *OAuthService) getProviderConfig(ctx context.Context, name string) (*oau
 	}
 	if err != nil {
 		return nil, err
+	}
+	if p.ClientSecret != "" {
+		dec, decErr := DecryptSecret(p.ClientSecret)
+		if decErr != nil {
+			return nil, fmt.Errorf("decrypt oauth client_secret: %w", decErr)
+		}
+		p.ClientSecret = dec
+	}
+	if p.ProfileAPIKey != "" {
+		dec, decErr := DecryptSecret(p.ProfileAPIKey)
+		if decErr != nil {
+			return nil, fmt.Errorf("decrypt oauth profile_api_key: %w", decErr)
+		}
+		p.ProfileAPIKey = dec
 	}
 	p.HasSecret = p.ClientSecret != ""
 	p.HasAPIKey = p.ProfileAPIKey != ""

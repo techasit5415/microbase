@@ -10,6 +10,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/techasit5415/microbase/internal/cache"
 	"github.com/techasit5415/microbase/internal/response"
+	"github.com/techasit5415/microbase/internal/services"
 	"github.com/techasit5415/microbase/internal/storage"
 )
 
@@ -40,6 +41,13 @@ func maskRedisURL(raw string) (string, bool) {
 func (h *SettingsController) GetRedis(c echo.Context) error {
 	var redisURL string
 	_ = h.pool.QueryRow(c.Request().Context(), `SELECT value FROM _settings WHERE key = 'redis_url'`).Scan(&redisURL)
+	if redisURL != "" {
+		dec, err := services.DecryptSecret(redisURL)
+		if err != nil {
+			return response.Error(c, http.StatusInternalServerError, "DECRYPT_ERROR", err.Error())
+		}
+		redisURL = dec
+	}
 	masked, hasPass := maskRedisURL(redisURL)
 	return response.OK(c, map[string]any{
 		"redis_url":    masked,
@@ -61,6 +69,11 @@ func (h *SettingsController) UpdateRedis(c echo.Context) error {
 		if pw, ok := parsed.User.Password(); ok && (pw == "REDACTED" || pw == "********") {
 			var prevRaw string
 			_ = h.pool.QueryRow(c.Request().Context(), `SELECT value FROM _settings WHERE key = 'redis_url'`).Scan(&prevRaw)
+			if prevRaw != "" {
+				if dec, decErr := services.DecryptSecret(prevRaw); decErr == nil {
+					prevRaw = dec
+				}
+			}
 			if prevU, pErr := url.Parse(strings.TrimSpace(prevRaw)); pErr == nil && prevU.User != nil && strings.EqualFold(parsed.Host, prevU.Host) {
 				if prevPW, ok2 := prevU.User.Password(); ok2 {
 					parsed.User = url.UserPassword(parsed.User.Username(), prevPW)
@@ -75,11 +88,16 @@ func (h *SettingsController) UpdateRedis(c echo.Context) error {
 		return response.Error(c, http.StatusBadRequest, "REDIS_CONNECT_FAILED", "failed to connect to redis: "+err.Error())
 	}
 
+	storedURL, encErr := services.EncryptSecret(rawURL)
+	if encErr != nil {
+		return response.Error(c, http.StatusInternalServerError, "ENCRYPT_ERROR", encErr.Error())
+	}
+
 	_, err = h.pool.Exec(c.Request().Context(), `
 		INSERT INTO _settings (key, value, updated_at)
 		VALUES ('redis_url', $1, NOW())
 		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
-		rawURL,
+		storedURL,
 	)
 	if err != nil {
 		return response.Error(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
@@ -129,7 +147,9 @@ func (h *SettingsController) UpdateS3(c echo.Context) error {
 			if json.Unmarshal([]byte(raw), &prev) == nil &&
 				strings.EqualFold(strings.TrimRight(strings.TrimSpace(req.Endpoint), "/"), strings.TrimRight(strings.TrimSpace(prev.Endpoint), "/")) &&
 				strings.TrimSpace(req.AccessKey) == strings.TrimSpace(prev.AccessKey) {
-				req.SecretKey = prev.SecretKey
+				if dec, decErr := services.DecryptSecret(prev.SecretKey); decErr == nil {
+					req.SecretKey = dec
+				}
 			}
 		}
 	}
@@ -139,7 +159,15 @@ func (h *SettingsController) UpdateS3(c echo.Context) error {
 		return response.Error(c, http.StatusBadRequest, "S3_CONNECT_FAILED", "S3 connection failed: "+err.Error())
 	}
 
-	encoded, _ := json.Marshal(req)
+	toStore := req
+	if toStore.SecretKey != "" {
+		enc, encErr := services.EncryptSecret(toStore.SecretKey)
+		if encErr != nil {
+			return response.Error(c, http.StatusInternalServerError, "ENCRYPT_ERROR", encErr.Error())
+		}
+		toStore.SecretKey = enc
+	}
+	encoded, _ := json.Marshal(toStore)
 	_, err = h.pool.Exec(c.Request().Context(), `
 		INSERT INTO _settings (key, value, updated_at)
 		VALUES ('s3_config', $1, NOW())

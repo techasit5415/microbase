@@ -8,7 +8,8 @@ Superusers have full administrative access and automatically bypass all collecti
 |---|---|---|
 | `GET /api/superusers/status` | Public | Returns `{ "has_superuser": true/false }`. |
 | `POST /api/superusers/setup` | Setup OTP | Creates the first superuser (requires 8-digit 5m OTP; invalidated after 5 failed attempts, rate-limited 5 req/min). Permanently locked once created. |
-| `POST /api/superusers/login` | Public | Returns a Superuser Bearer JWT (`role: "superuser"`). |
+| `POST /api/superusers/login` | Public | Returns a Superuser Bearer JWT (`role: "superuser"`) and sets an `HttpOnly; SameSite=Strict` session cookie (`mb_admin_token`) for `/_/`. |
+| `POST /api/superusers/logout` | Public | Clears the `mb_admin_token` HttpOnly session cookie. |
 | `POST /api/superusers` | Superuser | Creates an additional superuser account. |
 | `PATCH /api/superusers/:id` | Superuser | Updates a superuser's email or password. |
 | `DELETE /api/superusers/:id` | Superuser | Deletes a superuser (prevents deleting the last remaining superuser). |

@@ -39,16 +39,17 @@
 				return;
 			}
 			hasSuperuser = status.has_superuser;
-			const token = localStorage.getItem(ADMIN_TOKEN_KEY);
-			if (hasSuperuser && token) {
-				const verify = await fetch('/api/settings/app', {
-					headers: { Authorization: `Bearer ${token}` }
+			// Clean up any legacy localStorage token from older versions.
+			localStorage.removeItem(ADMIN_TOKEN_KEY);
+			if (hasSuperuser) {
+				const verify = await fetch('/api/auth/me', {
+					credentials: 'same-origin'
 				});
-				if (verify.status === 401) {
-					localStorage.removeItem(ADMIN_TOKEN_KEY);
-					authenticated = false;
+				if (verify.ok) {
+					const me = await verify.json().catch(() => null);
+					authenticated = me?.role === 'superuser' || me?.data?.role === 'superuser';
 				} else {
-					authenticated = true;
+					authenticated = false;
 				}
 			} else {
 				authenticated = false;
@@ -101,11 +102,10 @@
 				? { email: email.trim(), password }
 				: { email: email.trim(), password, otp: otp.trim() };
 
-			const res = await apiRequest<{ token: string }>(endpoint, {
+			await apiRequest<{ token: string }>(endpoint, {
 				method: 'POST',
 				body: JSON.stringify(payload)
 			});
-			localStorage.setItem(ADMIN_TOKEN_KEY, res.token);
 			const wasSetup = !hasSuperuser;
 			hasSuperuser = true;
 			authenticated = true;

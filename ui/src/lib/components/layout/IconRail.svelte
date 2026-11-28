@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { Database, LogOut, ScrollText, Settings, Terminal } from '@lucide/svelte';
-	import { ADMIN_TOKEN_KEY } from '#lib/api/client.ts';
+	import { ADMIN_TOKEN_KEY, CSRF_HEADER } from '#lib/api/client.ts';
 	import ThemeToggle from './ThemeToggle.svelte';
 
 	const navItems = [
@@ -24,7 +24,16 @@
 		}
 	});
 
-	function handleLogout() {
+	async function handleLogout() {
+		try {
+			await fetch('/api/superusers/logout', {
+				method: 'POST',
+				credentials: 'same-origin',
+				headers: CSRF_HEADER
+			});
+		} catch {
+			// ignore network errors during logout
+		}
 		localStorage.removeItem(ADMIN_TOKEN_KEY);
 		window.location.reload();
 	}

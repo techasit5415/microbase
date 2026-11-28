@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { Archive, Download, Plus, RotateCcw, Trash2, Upload } from '@lucide/svelte';
-	import { ADMIN_TOKEN_KEY, apiRequest } from '#lib/api/client.ts';
+	import { CSRF_HEADER, apiRequest } from '#lib/api/client.ts';
 	import { confirmAction } from '#lib/stores/confirm.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
 
@@ -19,9 +19,8 @@
 	async function downloadBackup(key: string) {
 		downloadingKey = key;
 		try {
-			const token = localStorage.getItem(ADMIN_TOKEN_KEY);
 			const res = await fetch(`/api/backups/${encodeURIComponent(key)}`, {
-				headers: token ? { Authorization: `Bearer ${token}` } : {}
+				credentials: 'same-origin'
 			});
 			if (!res.ok) {
 				const json = await res.json().catch(() => null);
@@ -70,10 +69,10 @@
 		try {
 			const fd = new FormData();
 			fd.append('file', file);
-			const token = localStorage.getItem(ADMIN_TOKEN_KEY);
 			const res = await fetch('/api/backups/upload', {
 				method: 'POST',
-				headers: token ? { Authorization: `Bearer ${token}` } : {},
+				credentials: 'same-origin',
+				headers: CSRF_HEADER,
 				body: fd
 			});
 			const json = await res.json();

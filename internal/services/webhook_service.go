@@ -113,6 +113,15 @@ func (s *WebhookService) Create(ctx context.Context, in CreateWebhookInput) (*We
 		return nil, fmt.Errorf("%w: collection, event, and valid http(s) url required", ErrInvalidInput)
 	}
 
+	encToken, encErr := EncryptSecret(authToken)
+	if encErr != nil {
+		return nil, fmt.Errorf("encrypt webhook auth_token: %w", encErr)
+	}
+	encSecret, encErr := EncryptSecret(secret)
+	if encErr != nil {
+		return nil, fmt.Errorf("encrypt webhook secret: %w", encErr)
+	}
+
 	var w Webhook
 	var tok, sec string
 	var rawHeaders []byte
@@ -120,7 +129,7 @@ func (s *WebhookService) Create(ctx context.Context, in CreateWebhookInput) (*We
 		INSERT INTO _webhooks (provider, collection, event, url, auth_token, secret, headers, max_retries)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		RETURNING id, provider, collection, event, url, auth_token, secret, headers, max_retries, enabled, last_run_at, last_status, created_at`,
-		provider, col, event, targetURL, authToken, secret, headersJSON, maxRetries,
+		provider, col, event, targetURL, encToken, encSecret, headersJSON, maxRetries,
 	).Scan(&w.ID, &w.Provider, &w.Collection, &w.Event, &w.URL, &tok, &sec, &rawHeaders, &w.MaxRetries, &w.Enabled, &w.LastRunAt, &w.LastStatus, &w.CreatedAt)
 	if err != nil {
 		return nil, err
@@ -165,6 +174,20 @@ func (s *WebhookService) Test(ctx context.Context, id int64) (string, error) {
 	if err != nil {
 		return "", ErrRecordNotFound
 	}
+	if authToken != "" {
+		dec, decErr := DecryptSecret(authToken)
+		if decErr != nil {
+			return "", fmt.Errorf("decrypt webhook auth_token: %w", decErr)
+		}
+		authToken = dec
+	}
+	if secret != "" {
+		dec, decErr := DecryptSecret(secret)
+		if decErr != nil {
+			return "", fmt.Errorf("decrypt webhook secret: %w", decErr)
+		}
+		secret = dec
+	}
 	var customHeaders map[string]string
 	_ = json.Unmarshal(rawHeaders, &customHeaders)
 
@@ -208,6 +231,22 @@ func (s *WebhookService) DispatchAsync(collection, event string, record any) {
 			var maxRetries int
 			if rows.Scan(&id, &provider, &targetURL, &authToken, &secret, &rawHeaders, &maxRetries) != nil {
 				continue
+			}
+			if authToken != "" {
+				if dec, decErr := DecryptSecret(authToken); decErr != nil {
+					slog.Error("failed to decrypt webhook auth_token", "id", id, "error", decErr)
+					continue
+				} else {
+					authToken = dec
+				}
+			}
+			if secret != "" {
+				if dec, decErr := DecryptSecret(secret); decErr != nil {
+					slog.Error("failed to decrypt webhook secret", "id", id, "error", decErr)
+					continue
+				} else {
+					secret = dec
+				}
 			}
 			var customHeaders map[string]string
 			_ = json.Unmarshal(rawHeaders, &customHeaders)

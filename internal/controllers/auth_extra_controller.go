@@ -63,6 +63,14 @@ func (h *AuthExtraController) sendEmailOrLog(ctx context.Context, to, subject, b
 	if raw != "" {
 		_ = json.Unmarshal([]byte(raw), &cfg)
 	}
+	if cfg.Password != "" {
+		if dec, decErr := services.DecryptSecret(cfg.Password); decErr != nil {
+			slog.Error("failed to decrypt SMTP password", "error", decErr)
+			return
+		} else {
+			cfg.Password = dec
+		}
+	}
 	if !cfg.Enabled || cfg.Host == "" {
 		slog.Info("auth email (SMTP disabled; logged for dev)", "to", to, "subject", subject, "body", body)
 		return

@@ -238,6 +238,11 @@ func runServe(args []string) {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel}))
 	slog.SetDefault(logger)
 
+	services.SetEncryptionKey(cfg.EncryptionKey)
+	if strings.TrimSpace(cfg.EncryptionKey) == "" {
+		slog.Warn("ENCRYPTION_KEY is not set; stored SMTP/S3/OAuth/Webhook/Redis secrets in PostgreSQL are not encrypted at rest")
+	}
+
 	ctx := context.Background()
 
 	var pool *pgxpool.Pool
@@ -254,7 +259,11 @@ func runServe(args []string) {
 
 		var savedRedis string
 		if err := pool.QueryRow(ctx, `SELECT value FROM _settings WHERE key = 'redis_url'`).Scan(&savedRedis); err == nil && savedRedis != "" {
-			redisURL = savedRedis
+			if dec, decErr := services.DecryptSecret(savedRedis); decErr != nil {
+				slog.Error("failed to decrypt saved redis_url", "error", decErr)
+			} else {
+				redisURL = dec
+			}
 		}
 	} else {
 		slog.Warn("DATABASE_URL is not set; running without database")

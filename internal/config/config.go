@@ -13,6 +13,7 @@ type Config struct {
 	DatabaseURL    string
 	RedisURL       string
 	JWTSecret      string
+	EncryptionKey  string
 	DataDir        string
 	HooksDir       string
 	MigrationsDir  string
@@ -39,6 +40,7 @@ func LoadFrom(envFile string) *Config {
 		DatabaseURL:    getEnv("DATABASE_URL", ""),
 		RedisURL:       getEnv("REDIS_URL", ""),
 		JWTSecret:      getEnv("JWT_SECRET", ""),
+		EncryptionKey:  getEnv("ENCRYPTION_KEY", ""),
 		DataDir:        getEnv("DATA_DIR", "./storage"),
 		HooksDir:       getEnv("HOOKS_DIR", "./mb_hooks"),
 		MigrationsDir:  getEnv("MIGRATIONS_DIR", "./mb_migrations"),

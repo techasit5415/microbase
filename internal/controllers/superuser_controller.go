@@ -28,6 +28,39 @@ func (h *SuperuserController) Status(c echo.Context) error {
 	return response.OK(c, map[string]any{"has_superuser": has})
 }
 
+func isHTTPSRequest(c echo.Context) bool {
+	if c.IsTLS() {
+		return true
+	}
+	return services.GetCachedAppSettings().TrustedProxy.Enabled &&
+		c.Request().Header.Get("X-Forwarded-Proto") == "https"
+}
+
+func setAdminSessionCookie(c echo.Context, token string) {
+	c.SetCookie(&http.Cookie{
+		Name:     middlewares.AdminSessionCookieName,
+		Value:    token,
+		Path:     "/api",
+		HttpOnly: true,
+		Secure:   isHTTPSRequest(c),
+		SameSite: http.SameSiteStrictMode,
+		MaxAge:   86400,
+	})
+}
+
+func (h *SuperuserController) Logout(c echo.Context) error {
+	c.SetCookie(&http.Cookie{
+		Name:     middlewares.AdminSessionCookieName,
+		Value:    "",
+		Path:     "/api",
+		HttpOnly: true,
+		Secure:   isHTTPSRequest(c),
+		SameSite: http.SameSiteStrictMode,
+		MaxAge:   -1,
+	})
+	return response.OK(c, map[string]any{"logged_out": true})
+}
+
 func (h *SuperuserController) Setup(c echo.Context) error {
 	var req services.SuperuserSetupRequest
 	if err := c.Bind(&req); err != nil {
@@ -49,6 +82,7 @@ func (h *SuperuserController) Setup(c echo.Context) error {
 	if err != nil {
 		return response.Error(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
 	}
+	setAdminSessionCookie(c, res.Token)
 	return response.Created(c, res)
 }
 
@@ -109,6 +143,7 @@ func (h *SuperuserController) Login(c echo.Context) error {
 		return response.Error(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
 	}
 	services.RecordAuthOrigin("_superusers", res.User.ID, c.RealIP(), c.Request().UserAgent())
+	setAdminSessionCookie(c, res.Token)
 	return response.OK(c, res)
 }
 

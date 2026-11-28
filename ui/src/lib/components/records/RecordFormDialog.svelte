@@ -26,7 +26,7 @@
 		Type,
 		X
 	} from '@lucide/svelte';
-	import { ADMIN_TOKEN_KEY, apiRequest } from '#lib/api/client.ts';
+	import { CSRF_HEADER, apiRequest } from '#lib/api/client.ts';
 	import { createRecord, listRecords, updateRecord } from '#lib/api/records.ts';
 	import { createSystemRecord, updateSystemRecord } from '#lib/api/system.ts';
 	import type { Collection, FieldDef, RecordRow } from '#lib/api/types.ts';
@@ -244,10 +244,10 @@
 		try {
 			const form = new FormData();
 			form.append('file', file);
-			const token = localStorage.getItem(ADMIN_TOKEN_KEY);
 			const res = await fetch('/api/files', {
 				method: 'POST',
-				headers: token ? { Authorization: `Bearer ${token}` } : {},
+				credentials: 'same-origin',
+				headers: CSRF_HEADER,
 				body: form
 			});
 			const json = await res.json();

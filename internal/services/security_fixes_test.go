@@ -138,3 +138,46 @@ func TestBuildPGToolCommandUsesEnvNotArgs(t *testing.T) {
 		t.Fatalf("expected PGPASSWORD in cmd.Env")
 	}
 }
+
+func TestEncryptDecryptSecretAtRest(t *testing.T) {
+	defer SetEncryptionKey("")
+
+	// Without key, plaintext passes through unchanged
+	SetEncryptionKey("")
+	plain, err := EncryptSecret("my-smtp-pass")
+	if err != nil || plain != "my-smtp-pass" {
+		t.Fatalf("expected passthrough without key, got %q err=%v", plain, err)
+	}
+
+	// With key, secret is encrypted with enc:v1: prefix and decrypts back identically
+	SetEncryptionKey("super-strong-master-encryption-key-32bytes")
+	enc, err := EncryptSecret("my-smtp-pass")
+	if err != nil {
+		t.Fatalf("EncryptSecret failed: %v", err)
+	}
+	if !strings.HasPrefix(enc, "enc:v1:") || strings.Contains(enc, "my-smtp-pass") {
+		t.Fatalf("expected encrypted enc:v1: ciphertext, got %q", enc)
+	}
+	dec, err := DecryptSecret(enc)
+	if err != nil || dec != "my-smtp-pass" {
+		t.Fatalf("DecryptSecret mismatch: got %q err=%v", dec, err)
+	}
+
+	// Backwards compatibility: unencrypted legacy plaintext still decrypts cleanly
+	legacy, err := DecryptSecret("legacy-plaintext-secret")
+	if err != nil || legacy != "legacy-plaintext-secret" {
+		t.Fatalf("expected legacy plaintext passthrough, got %q err=%v", legacy, err)
+	}
+
+	// Wrong key must return an explicit error (fail-closed)
+	SetEncryptionKey("wrong-key")
+	if _, err := DecryptSecret(enc); err == nil {
+		t.Fatalf("expected decrypt failure with wrong key")
+	}
+
+	// Missing key must return ErrEncryptionKeyRequired
+	SetEncryptionKey("")
+	if _, err := DecryptSecret(enc); err != ErrEncryptionKeyRequired {
+		t.Fatalf("expected ErrEncryptionKeyRequired, got %v", err)
+	}
+}

@@ -66,6 +66,11 @@ func (h *OpsController) loadMailConfig(ctx context.Context) MailConfig {
 	if raw != "" {
 		_ = json.Unmarshal([]byte(raw), &cfg)
 	}
+	if cfg.Password != "" {
+		if dec, err := services.DecryptSecret(cfg.Password); err == nil {
+			cfg.Password = dec
+		}
+	}
 	if cfg.Port == 0 {
 		cfg.Port = 587
 	}
@@ -103,7 +108,15 @@ func (h *OpsController) UpdateMail(c echo.Context) error {
 			req.Password = prev.Password
 		}
 	}
-	encoded, _ := json.Marshal(req)
+	toStore := req
+	if toStore.Password != "" {
+		enc, encErr := services.EncryptSecret(toStore.Password)
+		if encErr != nil {
+			return response.Error(c, http.StatusInternalServerError, "ENCRYPT_ERROR", encErr.Error())
+		}
+		toStore.Password = enc
+	}
+	encoded, _ := json.Marshal(toStore)
 	_, err := h.pool.Exec(c.Request().Context(), `
 		INSERT INTO _settings (key, value, updated_at)
 		VALUES ('mail_config', $1, NOW())

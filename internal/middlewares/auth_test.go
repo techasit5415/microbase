@@ -82,3 +82,40 @@ func TestFileTokenCannotAuthenticateAdmin(t *testing.T) {
 		t.Fatalf("file token accepted: %d", rec.Code)
 	}
 }
+
+func TestAdminCookieAuthAndCSRFGuard(t *testing.T) {
+	authSvc := services.NewAuthService(nil, "test-secret-key-12345")
+	superTok, _ := authSvc.GenerateToken(models.User{ID: "1", Email: "admin@test.com", Role: "superuser"})
+
+	e := echo.New()
+	e.GET("/admin", func(c echo.Context) error { return c.NoContent(http.StatusOK) }, RequireSuperuser(authSvc))
+	e.POST("/admin", func(c echo.Context) error { return c.NoContent(http.StatusOK) }, RequireSuperuser(authSvc))
+
+	// 1. Safe GET with HttpOnly cookie -> 200
+	req := httptest.NewRequest(http.MethodGet, "/admin", nil)
+	req.AddCookie(&http.Cookie{Name: AdminSessionCookieName, Value: superTok})
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for GET with admin cookie, got %d", rec.Code)
+	}
+
+	// 2. Mutating POST with cookie WITHOUT X-Requested-With -> 403 CSRF_FAILED
+	req = httptest.NewRequest(http.MethodPost, "/admin", nil)
+	req.AddCookie(&http.Cookie{Name: AdminSessionCookieName, Value: superTok})
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 CSRF failure for POST with cookie without X-Requested-With, got %d", rec.Code)
+	}
+
+	// 3. Mutating POST with cookie WITH X-Requested-With: Microbase -> 200
+	req = httptest.NewRequest(http.MethodPost, "/admin", nil)
+	req.AddCookie(&http.Cookie{Name: AdminSessionCookieName, Value: superTok})
+	req.Header.Set("X-Requested-With", "Microbase")
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for POST with admin cookie + CSRF header, got %d", rec.Code)
+	}
+}

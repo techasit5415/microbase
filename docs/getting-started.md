@@ -183,7 +183,7 @@ cd ..
 
 # 2. Compile a static Go binary with embedded UI (atomic swap avoids "text file busy")
 CGO_ENABLED=0 go build -trimpath \
-  -ldflags="-s -w -X github.com/techasit5415/microbase/internal/config.Version=v0.12.11" \
+  -ldflags="-s -w -X github.com/techasit5415/microbase/internal/config.Version=v0.12.12" \
   -o microbase.new ./cmd/server && mv -f microbase.new microbase
 
 # 3. Start Microbase
@@ -285,6 +285,15 @@ api.example.com {
     }
 }
 ```
+
+### Production Security Checklist
+
+Before exposing Microbase to the public internet:
+- **HTTPS / TLS**: Always terminate TLS at Nginx, Caddy, or Cloudflare and pass `X-Forwarded-Proto: https` (enable **Trusted Proxy** in **Settings → Application** so `Secure` flags on the `HttpOnly` admin cookie and real client IP rate limiting work accurately).
+- **Strong Secrets**: Set `JWT_SECRET` (≥ 32 random chars, e.g. `openssl rand -hex 32`) and `ENCRYPTION_KEY` (AES-256-GCM key for encrypting SMTP, S3, Redis, OAuth, and Webhook secrets at rest in PostgreSQL).
+- **Strict CORS & OAuth Origins**: Set `CORS_ORIGINS=https://app.example.com` (also enforced as the OAuth `redirect_to` allowlist) and configure `AppURL` in **Settings → Application**.
+- **Admin UI Sessions**: `/_/` authenticates via an `HttpOnly; SameSite=Strict` cookie (`mb_admin_token`) + `X-Requested-With: Microbase` CSRF header (no Superuser JWT stored in `localStorage`).
+- **Automated CVE Scanning**: GitHub Actions workflow `.github/workflows/security.yml` runs `govulncheck ./...` and `npm audit --audit-level=high` on every push, PR, and weekly schedule.
 
 ---
 
