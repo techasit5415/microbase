@@ -127,7 +127,7 @@
 	<div class="flex items-start justify-between gap-4">
 		<div class="min-w-0 flex-1">
 			<div class="flex min-h-[24px] flex-wrap items-center gap-2">
-				<ArrowUpCircle class="h-4 w-4 shrink-0 text-primary" />
+				<ArrowUpCircle class="h-4 w-4 shrink-0 text-muted-foreground" />
 				<h2 class="text-base font-semibold text-foreground">System Update</h2>
 				{#if checking}
 					<span class="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
@@ -187,7 +187,7 @@
 							href={checkInfo.release_url}
 							target="_blank"
 							rel="noreferrer"
-							class="text-primary hover:underline"
+							class="text-muted-foreground transition hover:text-foreground"
 							title="View GitHub Release"
 						>
 							<ExternalLink class="h-3.5 w-3.5" />
@@ -231,8 +231,8 @@
 				id="update-target-tag"
 				type="text"
 				bind:value={targetTag}
-				placeholder={checkInfo?.latest_version || 'v0.12.16'}
-				class="mt-1 w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+				placeholder={checkInfo?.latest_version || 'v0.12.20'}
+				class="mt-1 w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none"
 			/>
 		</div>
 
@@ -250,7 +250,7 @@
 			type="button"
 			onclick={applyUpdate}
 			disabled={checking || runningDry || applying || (checkInfo !== null && !checkInfo.writable) || (checkInfo !== null && !checkInfo.update_available && !targetTag.trim())}
-			class="inline-flex min-w-[122px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+			class="inline-flex min-w-[122px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md bg-foreground px-3.5 py-1.5 text-xs font-semibold text-background transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
 		>
 			<ArrowUpCircle class="h-3.5 w-3.5 shrink-0" />
 			<span>{applying ? 'Updating...' : 'Update Now'}</span>

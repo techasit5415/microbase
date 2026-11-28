@@ -445,7 +445,7 @@
 									<button
 										type="submit"
 										disabled={savingRedis}
-										class="cursor-pointer rounded-md bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition hover:opacity-90 disabled:opacity-50"
+										class="cursor-pointer rounded-md bg-foreground px-4 py-2 text-xs font-semibold text-background transition hover:opacity-90 disabled:opacity-50"
 									>
 										{savingRedis ? 'Connecting...' : 'Save & Connect'}
 									</button>
