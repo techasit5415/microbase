@@ -36,6 +36,16 @@ func (h *AuthController) usersCollection(c echo.Context) *models.Collection {
 	return col
 }
 
+// requireUsersCollection keeps the legacy /api/auth endpoints opt-in.  New
+// projects use /api/collections/:name/* after creating an auth collection.
+func (h *AuthController) requireUsersCollection(c echo.Context) (*models.Collection, error) {
+	col := h.usersCollection(c)
+	if col == nil || col.Type != "auth" {
+		return nil, response.Error(c, http.StatusNotFound, "AUTH_COLLECTION_NOT_FOUND", "create an auth collection first, then use /api/collections/:name/auth-with-password")
+	}
+	return col, nil
+}
+
 func (h *AuthController) maskHiddenUserFields(col *models.Collection, claims *services.AuthClaims, rec models.Record) models.Record {
 	if col == nil {
 		col = &models.Collection{Name: "users", Type: "auth"}
@@ -45,15 +55,17 @@ func (h *AuthController) maskHiddenUserFields(col *models.Collection, claims *se
 
 // Register handles POST /api/auth/register (enforces users "create" API rule).
 func (h *AuthController) Register(c echo.Context) error {
+	usersCol, err := h.requireUsersCollection(c)
+	if err != nil {
+		return err
+	}
 	var raw map[string]any
 	if err := json.NewDecoder(c.Request().Body).Decode(&raw); err != nil {
 		return response.Error(c, http.StatusBadRequest, "INVALID_JSON", "invalid request body")
 	}
 	claims := middlewares.GetAuthClaims(c)
-	if usersCol := h.usersCollection(c); usersCol != nil {
-		if err := services.EvalCreateRule(usersCol, claims, raw); err != nil {
-			return response.Error(c, http.StatusForbidden, "FORBIDDEN", "access denied by users create api rule")
-		}
+	if err := services.EvalCreateRule(usersCol, claims, raw); err != nil {
+		return response.Error(c, http.StatusForbidden, "FORBIDDEN", "access denied by users create api rule")
 	}
 
 	email, _ := raw["email"].(string)
@@ -74,6 +86,9 @@ func (h *AuthController) Register(c echo.Context) error {
 
 // Login handles POST /api/auth/login.
 func (h *AuthController) Login(c echo.Context) error {
+	if _, err := h.requireUsersCollection(c); err != nil {
+		return err
+	}
 	var req models.LoginRequest
 	if err := c.Bind(&req); err != nil {
 		return response.Error(c, http.StatusBadRequest, "INVALID_JSON", "invalid request body")

@@ -12,14 +12,14 @@ var identifierRegex = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]{0,62}$`)
 
 // FieldDef defines the schema and PocketBase-compatible options for a single column within a collection.
 type FieldDef struct {
-	Name         string   `json:"name"`
-	OriginalName string   `json:"original_name,omitempty"` // Used on PATCH to rename an existing column
-	Type         string   `json:"type"`                    // text, editor, number, integer, float, boolean, email, url, datetime, timestamptz, autodate, file, relation, select, json, geopoint, vector
-	Required     bool     `json:"required,omitempty"`      // Maps to NOT NULL
-	Unique       bool     `json:"unique,omitempty"`        // Maps to UNIQUE
-	Presentable  bool     `json:"presentable,omitempty"`   // Display label in relations & previews
-	Hidden       bool     `json:"hidden,omitempty"`        // Omitted from non-superuser API responses
-	HelpText     string   `json:"help_text,omitempty"`     // Helper description shown under form input
+	Name         string `json:"name"`
+	OriginalName string `json:"original_name,omitempty"` // Used on PATCH to rename an existing column
+	Type         string `json:"type"`                    // text, editor, number, integer, float, boolean, email, url, datetime, timestamptz, autodate, file, relation, select, json, geopoint, vector
+	Required     bool   `json:"required,omitempty"`      // Maps to NOT NULL
+	Unique       bool   `json:"unique,omitempty"`        // Maps to UNIQUE
+	Presentable  bool   `json:"presentable,omitempty"`   // Display label in relations & previews
+	Hidden       bool   `json:"hidden,omitempty"`        // Omitted from non-superuser API responses
+	HelpText     string `json:"help_text,omitempty"`     // Helper description shown under form input
 
 	// Relation options
 	CollectionName string `json:"collection_name,omitempty"` // Target collection for relation fields
@@ -36,15 +36,15 @@ type FieldDef struct {
 	Protected bool     `json:"protected,omitempty"`  // Require View rule / auth to download
 
 	// Text / Number / Email / URL / Autodate options
-	Min           *float64 `json:"min,omitempty"`            // Min length (text) or min value (number)
-	Max           *float64 `json:"max,omitempty"`            // Max length (text) or max value (number)
+	Min                 *float64 `json:"min,omitempty"`                  // Min length (text) or min value (number)
+	Max                 *float64 `json:"max,omitempty"`                  // Max length (text) or max value (number)
 	Pattern             string   `json:"pattern,omitempty"`              // Regex pattern for text fields
 	AutogeneratePattern string   `json:"autogenerate_pattern,omitempty"` // Autogenerate pattern e.g. "[a-z0-9]{15}"
-	OnlyInt       bool     `json:"only_int,omitempty"`       // Restrict number field to integers
-	OnlyDomains   []string `json:"only_domains,omitempty"`   // Allowed domains for email/url
-	ExceptDomains []string `json:"except_domains,omitempty"` // Blocked domains for email/url
-	OnCreate      bool     `json:"on_create,omitempty"`      // Autodate: set on create
-	OnUpdate      bool     `json:"on_update,omitempty"`      // Autodate: update on modify
+	OnlyInt             bool     `json:"only_int,omitempty"`             // Restrict number field to integers
+	OnlyDomains         []string `json:"only_domains,omitempty"`         // Allowed domains for email/url
+	ExceptDomains       []string `json:"except_domains,omitempty"`       // Blocked domains for email/url
+	OnCreate            bool     `json:"on_create,omitempty"`            // Autodate: set on create
+	OnUpdate            bool     `json:"on_update,omitempty"`            // Autodate: update on modify
 
 	// Vector options
 	Dimension int `json:"dimension,omitempty"` // Vector dimensions (1..4096)
@@ -59,29 +59,29 @@ type IndexDef struct {
 
 // Collection represents a user-defined table registered in _collections.
 type Collection struct {
-	ID        int64             `json:"id"`
-	Name      string            `json:"name"`
-	Type      string            `json:"type"` // base, view, auth
+	ID                    int64             `json:"id"`
+	Name                  string            `json:"name"`
+	Type                  string            `json:"type"` // base, view, auth
 	ViewQuery             string            `json:"view_query,omitempty"`
-	IDType                string            `json:"id_type,omitempty"` // serial or text
+	IDType                string            `json:"id_type,omitempty"` // text (random collection IDs)
 	IDAutogeneratePattern string            `json:"id_autogenerate_pattern,omitempty"`
-	Fields    []FieldDef        `json:"fields"`
-	APIRules  map[string]string `json:"api_rules,omitempty"`
-	Indexes   []IndexDef        `json:"indexes,omitempty"`
-	CreatedAt time.Time         `json:"created_at"`
-	UpdatedAt time.Time         `json:"updated_at"`
+	Fields                []FieldDef        `json:"fields"`
+	APIRules              map[string]string `json:"api_rules,omitempty"`
+	Indexes               []IndexDef        `json:"indexes,omitempty"`
+	CreatedAt             time.Time         `json:"created_at"`
+	UpdatedAt             time.Time         `json:"updated_at"`
 }
 
 // CreateCollectionRequest is the payload accepted by POST /api/collections.
 type CreateCollectionRequest struct {
-	Name      string            `json:"name"`
-	Type      string            `json:"type,omitempty"` // base, view, auth
+	Name                  string            `json:"name"`
+	Type                  string            `json:"type,omitempty"` // base, view, auth
 	ViewQuery             string            `json:"view_query,omitempty"`
-	IDType                string            `json:"id_type,omitempty"` // serial or text
+	IDType                string            `json:"id_type,omitempty"` // text (random collection IDs)
 	IDAutogeneratePattern string            `json:"id_autogenerate_pattern,omitempty"`
-	Fields   []FieldDef        `json:"fields"`
-	APIRules map[string]string `json:"api_rules,omitempty"`
-	Indexes  []IndexDef        `json:"indexes,omitempty"`
+	Fields                []FieldDef        `json:"fields"`
+	APIRules              map[string]string `json:"api_rules,omitempty"`
+	Indexes               []IndexDef        `json:"indexes,omitempty"`
 }
 
 // SchemaExport represents a portable snapshot of all collection schemas for environment migration.

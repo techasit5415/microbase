@@ -122,11 +122,12 @@ func (s *SuperuserService) Create(ctx context.Context, req models.RegisterReques
 
 	var u models.User
 	u.Role = "superuser"
+	id := GenerateFromPattern("[a-z0-9]{15}")
 	err = s.pool.QueryRow(ctx, `
-		INSERT INTO _superusers (email, password_hash)
-		VALUES ($1, $2)
+		INSERT INTO _superusers (id, email, password_hash)
+		VALUES ($1, $2, $3)
 		RETURNING id, email, created_at, updated_at`,
-		email, hash,
+		id, email, hash,
 	).Scan(&u.ID, &u.Email, &u.CreatedAt, &u.UpdatedAt)
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -139,7 +140,7 @@ func (s *SuperuserService) Create(ctx context.Context, req models.RegisterReques
 }
 
 // Delete removes a superuser by ID unless it is the last remaining superuser.
-func (s *SuperuserService) Delete(ctx context.Context, id int64) error {
+func (s *SuperuserService) Delete(ctx context.Context, id string) error {
 	var count int64
 	if err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM _superusers`).Scan(&count); err != nil {
 		return err
@@ -187,7 +188,7 @@ func (s *SuperuserService) Login(ctx context.Context, req models.LoginRequest) (
 }
 
 // Update updates a superuser's email and optionally resets their password.
-func (s *SuperuserService) Update(ctx context.Context, id int64, email, newPassword string) (*models.User, error) {
+func (s *SuperuserService) Update(ctx context.Context, id string, email, newPassword string) (*models.User, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	if !strings.Contains(email, "@") {
 		return nil, fmt.Errorf("%w: valid email is required", ErrInvalidInput)

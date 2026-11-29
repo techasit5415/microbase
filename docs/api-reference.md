@@ -74,7 +74,7 @@ Complete HTTP endpoint reference for **Microbase** (`v0.10.x`).
 
 ### Users Management (`/api/users`)
 
-Supports both `BIGSERIAL` integer IDs and PocketBase-compatible 15-char `TEXT` IDs.
+All user-created collections use cryptographically random PocketBase-compatible 15-character `TEXT` IDs.
 
 | Method | Path | Auth | Description |
 |---|---|---|---|

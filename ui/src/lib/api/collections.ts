@@ -13,7 +13,7 @@ export async function createCollection(
 	apiRules: Record<string, string> = {},
 	type: 'base' | 'view' | 'auth' = 'base',
 	viewQuery = '',
-	idType: 'serial' | 'text' = 'text',
+	idType: 'text' = 'text',
 	idAutogeneratePattern = '[a-z0-9]{15}'
 ): Promise<Collection> {
 	return apiRequest<Collection>('/api/collections', {

@@ -67,7 +67,7 @@ export interface Collection {
 	name: string;
 	type?: 'auth' | 'base' | 'view' | 'system';
 	view_query?: string;
-	id_type?: 'serial' | 'text';
+	id_type?: 'text';
 	id_autogenerate_pattern?: string;
 	fields: FieldDef[];
 	api_rules?: Record<string, string>;

@@ -69,11 +69,13 @@ func TestAPIWorkflows(t *testing.T) {
 	if admin == "" {
 		t.Fatal("no admin token")
 	}
+	adminID := fmt.Sprint(result["user"].(map[string]any)["id"])
 	call("POST", "/api/superusers/setup", `{}`, "", 403)
 	call("POST", "/api/superusers/login", `{"email":"root@test.local","password":"wrong"}`, "", 401)
 	call("POST", "/api/superusers/login", `{"email":"root@test.local","password":"password123"}`, "", 200)
 	call("GET", "/api/collections", "", admin, 200)
 	call("POST", "/api/collections", `{"name":"bad-name"}`, admin, 400)
+	call("POST", "/api/collections", `{"name":"users","type":"auth"}`, admin, 201)
 	schema := `{"name":"articles","id_type":"text","fields":[{"name":"title","type":"text","required":true},{"name":"secret","type":"text","hidden":true},{"name":"owner","type":"text"},{"name":"meta","type":"json"},{"name":"embedding","type":"vector","dimension":2}],"api_rules":{"list":"owner = @request.auth.id","view":"owner = @request.auth.id","create":"auth","update":"owner = @request.auth.id","delete":"owner = @request.auth.id"},"indexes":[{"name":"idx_title","columns":["title"]}]}`
 	call("POST", "/api/collections", schema, admin, 201)
 	call("POST", "/api/collections", schema, admin, 409)
@@ -196,7 +198,7 @@ func TestAPIWorkflows(t *testing.T) {
 		call("PATCH", "/api/superusers/"+sid, `{"email":"renamed2@test.local"}`, admin, 200)
 		call("DELETE", "/api/superusers/"+sid, "", admin, 200)
 	}
-	call("DELETE", "/api/superusers/1", "", admin, 400)
+	call("DELETE", "/api/superusers/"+adminID, "", admin, 400)
 	// Custom auth collection with text IDs.
 	call("POST", "/api/collections", `{"name":"members","type":"auth","id_type":"text","fields":[{"name":"nickname","type":"text"}],"api_rules":{"create":"public","view":"id = @request.auth.id"}}`, admin, 201)
 	member := call("POST", "/api/collections/members/register", `{"email":"member@test.local","password":"password123","nickname":"Member"}`, "", 201)

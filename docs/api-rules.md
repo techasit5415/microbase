@@ -55,7 +55,7 @@ You can set any rule to one of these built-in shorthands or a custom expression:
 
 | Macro | Value |
 |---|---|
-| `@request.auth.id` | Authenticated user's ID (works with both `TEXT` and `BIGSERIAL` IDs; `""` if guest) |
+| `@request.auth.id` | Authenticated user's random `TEXT` ID (`""` if guest) |
 | `@request.auth.email` | Authenticated user's email (`""` if guest) |
 | `@request.auth.role` | Authenticated user's role (`"user"`, `"admin"`, `"superuser"`, or `""`) |
 | `@request.body.<field>` | Value of `<field>` in the incoming JSON body (`create` / `update`) |

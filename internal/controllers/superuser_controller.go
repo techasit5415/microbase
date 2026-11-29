@@ -3,7 +3,7 @@ package controllers
 import (
 	"errors"
 	"net/http"
-	"strconv"
+	"strings"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -115,11 +115,11 @@ func (h *SuperuserController) Delete(c echo.Context) error {
 	if claims == nil || claims.Role != "superuser" {
 		return response.Error(c, http.StatusForbidden, "FORBIDDEN", "only superusers can delete superuser accounts")
 	}
-	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
-	if err != nil {
+	id := strings.TrimSpace(c.Param("id"))
+	if id == "" {
 		return response.Error(c, http.StatusBadRequest, "INVALID_ID", "invalid superuser id")
 	}
-	err = h.service.Delete(c.Request().Context(), id)
+	err := h.service.Delete(c.Request().Context(), id)
 	if errors.Is(err, services.ErrLastSuperuser) {
 		return response.Error(c, http.StatusBadRequest, "LAST_SUPERUSER", err.Error())
 	}
@@ -154,8 +154,8 @@ func (h *SuperuserController) Update(c echo.Context) error {
 	if claims == nil || claims.Role != "superuser" {
 		return response.Error(c, http.StatusForbidden, "FORBIDDEN", "only superusers can update superuser accounts")
 	}
-	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
-	if err != nil {
+	id := strings.TrimSpace(c.Param("id"))
+	if id == "" {
 		return response.Error(c, http.StatusBadRequest, "INVALID_ID", "invalid superuser id")
 	}
 	var req struct {

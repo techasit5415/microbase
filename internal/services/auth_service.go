@@ -79,17 +79,20 @@ func (s *AuthService) RegisterWithExtras(ctx context.Context, rawEmail, password
 	}
 
 	tokenKey := GenerateFromPattern("[a-zA-Z0-9]{50}")
-	cols := []string{"email", "password_hash", "token_key"}
-	placeholders := []string{"$1", "$2", "$3"}
-	args := []any{email, hash, tokenKey}
-	idx := 4
+	// The legacy users endpoint is only active after an auth collection named
+	// users has been created.  Its IDs follow the same opaque random-ID policy
+	// as every other collection.
+	cols := []string{"id", "email", "password_hash", "token_key"}
+	placeholders := []string{"$1", "$2", "$3", "$4"}
+	args := []any{GenerateFromPattern("[a-z0-9]{15}"), email, hash, tokenKey}
+	idx := 5
 
-	isPrivileged := claims != nil && (claims.Role == "superuser" || claims.Role == "admin")
+	isPrivileged := claims != nil && claims.Role == "superuser"
 	for k, v := range extras {
 		if !models.IsValidIdentifier(k) || k == "id" || k == "email" || k == "password" || k == "password_hash" || k == "token_key" || k == "created_at" || k == "updated_at" {
 			continue
 		}
-		if k == "role" && !isPrivileged {
+		if k == "role" && (!isPrivileged || fmt.Sprint(v) == "superuser") {
 			continue
 		}
 		if k == "verified" && !isPrivileged {
@@ -418,7 +421,7 @@ func (s *AuthService) UpdateUser(ctx context.Context, id string, email, role, ne
 	args := []any{id}
 	argIdx := 2
 
-	isPrivileged := claims != nil && (claims.Role == "superuser" || claims.Role == "admin")
+	isPrivileged := claims != nil && claims.Role == "superuser"
 
 	if strings.TrimSpace(email) != "" {
 		email = strings.ToLower(strings.TrimSpace(email))
@@ -433,6 +436,11 @@ func (s *AuthService) UpdateUser(ctx context.Context, id string, email, role, ne
 		}
 	}
 
+	if strings.TrimSpace(role) == "superuser" {
+		// A record in an application auth collection must never become a
+		// system superuser.  SuperuserService is the only issuer of that role.
+		role = ""
+	}
 	if strings.TrimSpace(role) != "" {
 		// Prevent non-admin/non-superuser from escalating their own role.
 		if !isPrivileged {

@@ -24,10 +24,9 @@ func buildCreateTableSQLWithTargets(req models.CreateCollectionRequest, targetID
 		return "", fmt.Errorf("invalid collection name %q", req.Name)
 	}
 
-	idCol := `"id" BIGSERIAL PRIMARY KEY`
-	if req.IDType == "text" {
-		idCol = `"id" TEXT PRIMARY KEY`
-	}
+	// Collection IDs are opaque random strings.  This keeps identities from
+	// being predictable or overlapping between independently-created tables.
+	idCol := `"id" TEXT PRIMARY KEY`
 	columns := []string{idCol}
 	if req.Type == "auth" {
 		columns = append(columns,

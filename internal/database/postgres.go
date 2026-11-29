@@ -59,27 +59,36 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 				ALTER TABLE "_users" RENAME TO "users";
 			END IF;
 		END $$;`,
-		`CREATE TABLE IF NOT EXISTS "users" (
-			id            BIGSERIAL PRIMARY KEY,
-			email         TEXT UNIQUE NOT NULL,
-			password_hash TEXT,
-			role          TEXT NOT NULL DEFAULT 'user',
-			created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-			updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
-		);`,
-		`ALTER TABLE "users" ALTER COLUMN password_hash DROP NOT NULL;`,
+		// Auth collections are user-defined.  In particular, do not create a
+		// legacy "users" table during bootstrap: an application can create any
+		// named auth collection when it actually needs one.
 		`CREATE TABLE IF NOT EXISTS _superusers (
-			id            BIGSERIAL PRIMARY KEY,
+			id            TEXT PRIMARY KEY,
 			email         TEXT UNIQUE NOT NULL,
 			password_hash TEXT NOT NULL,
 			created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 			updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		);`,
+		// Upgrade the old sequential superuser key in place.  Sessions are
+		// intentionally invalidated because their subject changes.
+		`DO $$
+		BEGIN
+			IF EXISTS (
+				SELECT 1 FROM information_schema.columns
+				WHERE table_schema = current_schema() AND table_name = '_superusers'
+				  AND column_name = 'id' AND data_type <> 'text'
+			) THEN
+				ALTER TABLE _superusers ALTER COLUMN id DROP DEFAULT;
+				ALTER TABLE _superusers ALTER COLUMN id TYPE TEXT USING id::text;
+				UPDATE _superusers
+				SET id = substring(md5(random()::text || clock_timestamp()::text || id) FOR 15);
+			END IF;
+		END $$;`,
 		`ALTER TABLE _collections ADD COLUMN IF NOT EXISTS api_rules JSONB NOT NULL DEFAULT '{}'::jsonb;
 		ALTER TABLE _collections ADD COLUMN IF NOT EXISTS indexes JSONB NOT NULL DEFAULT '[]'::jsonb;`,
 		`ALTER TABLE _collections ADD COLUMN IF NOT EXISTS type TEXT NOT NULL DEFAULT 'base';`,
 		`ALTER TABLE _collections ADD COLUMN IF NOT EXISTS view_query TEXT NOT NULL DEFAULT '';`,
-		`ALTER TABLE _collections ADD COLUMN IF NOT EXISTS id_type TEXT NOT NULL DEFAULT 'serial';`,
+		`ALTER TABLE _collections ADD COLUMN IF NOT EXISTS id_type TEXT NOT NULL DEFAULT 'text';`,
 		`ALTER TABLE _collections ADD COLUMN IF NOT EXISTS id_autogenerate_pattern TEXT NOT NULL DEFAULT '';`,
 		`CREATE TABLE IF NOT EXISTS _oauth_providers (
 			name          TEXT PRIMARY KEY,

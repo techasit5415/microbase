@@ -46,9 +46,13 @@ func TestFreshDatabaseMigrations(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var typ string
-	if err = pool.QueryRow(ctx, "SELECT type FROM _collections WHERE name='users'").Scan(&typ); err != nil || typ != "auth" {
-		t.Fatalf("users type=%s err=%v", typ, err)
+	var usersTable *string
+	if err = pool.QueryRow(ctx, "SELECT to_regclass('users')").Scan(&usersTable); err != nil || usersTable != nil {
+		t.Fatalf("users must not be created during bootstrap: table=%v err=%v", usersTable, err)
+	}
+	var superuserIDType string
+	if err = pool.QueryRow(ctx, `SELECT data_type FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = '_superusers' AND column_name = 'id'`).Scan(&superuserIDType); err != nil || superuserIDType != "text" {
+		t.Fatalf("_superusers.id type=%q err=%v", superuserIDType, err)
 	}
 	var count int
 	if err = pool.QueryRow(ctx, "SELECT count(*) FROM information_schema.columns WHERE table_schema=$1 AND table_name='_webhooks' AND column_name IN ('secret','headers','max_retries','provider','auth_token')", schema).Scan(&count); err != nil || count != 5 {

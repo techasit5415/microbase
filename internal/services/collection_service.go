@@ -51,8 +51,11 @@ func hasVectorField(fields []models.FieldDef) bool {
 
 func (s *CollectionService) Create(ctx context.Context, req models.CreateCollectionRequest) (*models.Collection, error) {
 	req.Type = normalizeCollectionType(req.Type)
+	if req.IDType == "" {
+		req.IDType = "text"
+	}
 	if req.IDType != "text" {
-		req.IDType = "serial"
+		return nil, fmt.Errorf("%w: only random text IDs are supported", ErrInvalidSchema)
 	}
 	if req.IDType == "text" && req.IDAutogeneratePattern == "" {
 		req.IDAutogeneratePattern = "[a-z0-9]{15}"
@@ -389,7 +392,7 @@ func (s *CollectionService) Duplicate(ctx context.Context, sourceName, newName s
 }
 
 func (s *CollectionService) loadTargetIDTypes(ctx context.Context) map[string]string {
-	result := map[string]string{"users": "serial"}
+	result := map[string]string{}
 	rows, err := s.pool.Query(ctx, `SELECT name, id_type FROM _collections`)
 	if err != nil {
 		return result

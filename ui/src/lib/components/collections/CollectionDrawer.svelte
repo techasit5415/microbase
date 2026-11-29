@@ -44,7 +44,7 @@
 	let { open, editing = null, initialTab, availableCollections = [], allCollections = [], onClose, onSaved }: Props = $props();
 
 	let colType = $state<'base' | 'view' | 'auth'>('base');
-	let idType = $state<'text' | 'serial'>('text');
+	let idType = $state<'text'>('text');
 	let idAutogen = $state('[a-z0-9]{15}');
 	let typeMenuOpen = $state(false);
 	let activeTab = $state<'fields' | 'query' | 'rules' | 'options'>('fields');
@@ -182,7 +182,7 @@
 							: 'base';
 				activeTab = initialTab ?? (colType === 'view' ? 'query' : 'fields');
 				viewQuery = editing.view_query ?? '';
-				idType = editing.id_type === 'text' ? 'text' : 'serial';
+				idType = 'text';
 				idAutogen = editing.id_autogenerate_pattern || '[a-z0-9]{15}';
 				fields = editing.type === 'system'
 					? []
@@ -647,14 +647,6 @@
 													class="cursor-pointer rounded border px-2.5 py-1 text-xs font-medium transition disabled:opacity-60 {idType === 'text' ? 'border-foreground bg-foreground text-background' : 'border-border bg-background text-foreground'}"
 												>
 													Text (PocketBase)
-												</button>
-												<button
-													type="button"
-													disabled={Boolean(editing)}
-													onclick={() => (idType = 'serial')}
-													class="cursor-pointer rounded border px-2.5 py-1 text-xs font-medium transition disabled:opacity-60 {idType === 'serial' ? 'border-foreground bg-foreground text-background' : 'border-border bg-background text-foreground'}"
-												>
-													Auto-Increment
 												</button>
 											</div>
 										</div>

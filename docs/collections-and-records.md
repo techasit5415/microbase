@@ -16,8 +16,7 @@ The built-in `users` collection maps to `_users` and is fully editable — you c
 
 Each new collection supports two Primary Key modes (click the gear icon on the `id` row):
 
-1. **Text (PocketBase style, default)**: `"id" TEXT PRIMARY KEY` with an `id_autogenerate_pattern` (default `[a-z0-9]{15}`). Supports regex-like patterns such as `ord_[0-9]{8}`, `[A-Z0-9]{10}`, or `uuid` (UUIDv4).
-2. **Auto-Increment**: `"id" BIGSERIAL PRIMARY KEY`.
+1. **Text (PocketBase style, default)**: `"id" TEXT PRIMARY KEY` with a cryptographically random `id_autogenerate_pattern` (default `[a-z0-9]{15}`). Supports patterns such as `ord_[0-9]{8}`, `[A-Z0-9]{10}`, or `uuid` (UUIDv4).
 
 Any `text` field also supports `autogenerate_pattern`. If a record is created without a value for that field, Microbase generates one automatically before validation.
 
