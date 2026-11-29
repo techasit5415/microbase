@@ -567,7 +567,7 @@
 					{:else}
 						{#each filtered as row, i (row.id ?? `${row.timestamp}-${i}`)}
 							{@const lvl = logLevelMeta(resolveLevel(row))}
-							{@const authName = (row.auth && row.auth !== '_guest' ? row.auth : '') || (row.auth_role === 'superuser' ? '_superusers' : row.auth_role ? 'users' : '')}
+							{@const authName = (row.auth && row.auth !== '_guest' ? row.auth : '') || (row.auth_role === 'superuser' ? '_superusers' : '')}
 							<tr
 								onclick={() => (selectedLog = row)}
 								class="animate-row-in cursor-pointer bg-card transition-colors hover:bg-muted/60"
@@ -778,7 +778,7 @@
 >
 	{#if selectedLog}
 		{@const lvl = logLevelMeta(resolveLevel(selectedLog))}
-		{@const authCol = (selectedLog.auth && selectedLog.auth !== '_guest' ? selectedLog.auth : '') || (selectedLog.auth_role === 'superuser' ? '_superusers' : selectedLog.auth_role ? 'users' : '')}
+							{@const authCol = (selectedLog.auth && selectedLog.auth !== '_guest' ? selectedLog.auth : '') || (selectedLog.auth_role === 'superuser' ? '_superusers' : '')}
 		<div class="flex h-full flex-col bg-card">
 			<div class="flex items-center justify-between border-b border-border px-6 py-4">
 				<h2 class="text-base font-semibold text-foreground">Log details</h2>

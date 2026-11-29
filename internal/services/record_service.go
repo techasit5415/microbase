@@ -140,7 +140,7 @@ func (s *RecordService) Create(ctx context.Context, colName string, data models.
 		return nil, err
 	}
 	allowed := allowedFieldMap(col)
-	if (col.Type == "auth" || col.Name == "users") && (claims == nil || claims.Role != "superuser") {
+	if col.Type == "auth" && (claims == nil || claims.Role != "superuser") {
 		if _, ok := data["role"]; ok {
 			return nil, ErrForbidden
 		}
@@ -155,13 +155,12 @@ func (s *RecordService) Create(ctx context.Context, colName string, data models.
 	// Auto-generate PocketBase-style random string ID for text-ID collections.
 	if col.IDType == "text" {
 		allowed["id"] = models.FieldDef{Name: "id", Type: "text"}
-		if rawID, exists := data["id"]; !exists || rawID == nil || strings.TrimSpace(fmt.Sprint(rawID)) == "" {
-			pattern := col.IDAutogeneratePattern
-			if strings.TrimSpace(pattern) == "" {
-				pattern = "[a-z0-9]{15}"
-			}
-			data["id"] = GenerateFromPattern(pattern)
+		// IDs are server-generated identifiers, never client input.
+		pattern := col.IDAutogeneratePattern
+		if strings.TrimSpace(pattern) == "" {
+			pattern = "[a-z0-9]{15}"
 		}
+		data["id"] = GenerateFromPattern(pattern)
 	}
 	// Apply PocketBase-style AutogeneratePattern on missing text fields and autodate (on_create) before required checks.
 	now := time.Now().UTC()
@@ -242,7 +241,7 @@ func (s *RecordService) Update(ctx context.Context, colName string, rawID string
 		return nil, err
 	}
 	allowed := allowedFieldMap(col)
-	if (col.Type == "auth" || col.Name == "users") && (claims == nil || claims.Role != "superuser") {
+	if col.Type == "auth" && (claims == nil || claims.Role != "superuser") {
 		if _, ok := data["role"]; ok {
 			return nil, ErrForbidden
 		}
@@ -280,7 +279,7 @@ func (s *RecordService) Update(ctx context.Context, colName string, rawID string
 			return nil, fmt.Errorf("%w: %v", ErrInvalidInput, err)
 		}
 		// Re-enforce protected fields after hook mutations for non-superusers.
-		if (col.Type == "auth" || col.Name == "users") && (claims == nil || claims.Role != "superuser") {
+		if col.Type == "auth" && (claims == nil || claims.Role != "superuser") {
 			delete(data, "role")
 			delete(data, "verified")
 		}

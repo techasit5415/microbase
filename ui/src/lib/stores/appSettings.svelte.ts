@@ -3,6 +3,7 @@ import { apiRequest } from '#lib/api/client.ts';
 export interface AppSettingsData {
 	app_name: string;
 	app_url: string;
+	auth_collection: string;
 	accent_color: string;
 	hide_controls: boolean;
 	batch: {
@@ -23,6 +24,7 @@ export interface AppSettingsData {
 const defaults: AppSettingsData = {
 	app_name: 'Microbase',
 	app_url: 'http://localhost:3000',
+	auth_collection: '',
 	accent_color: '#25272d',
 	hide_controls: false,
 	batch: { enabled: true, max_requests: 50, timeout: 10 },

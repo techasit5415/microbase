@@ -61,13 +61,16 @@ func (h *OAuthController) UpdateProvider(c echo.Context) error {
 func (h *OAuthController) Start(c echo.Context) error {
 	provider := c.Param("provider")
 	callbackURL := buildCallbackURL(c, provider)
+	if callbackURL == "" {
+		return response.Error(c, http.StatusBadRequest, "OAUTH_CALLBACK_NOT_CONFIGURED", "set app_url before enabling OAuth")
+	}
 	redirectTo := c.QueryParam("redirect_to")
 
 	authURL, err := h.service.StartAuth(c.Request().Context(), provider, callbackURL, redirectTo)
 	if errors.Is(err, services.ErrProviderNotFound) {
 		return response.Error(c, http.StatusNotFound, "NOT_FOUND", "oauth provider not found")
 	}
-	if errors.Is(err, services.ErrInvalidInput) {
+	if errors.Is(err, services.ErrInvalidInput) || errors.Is(err, services.ErrAuthCollectionNotConfigured) {
 		return response.Error(c, http.StatusBadRequest, "INVALID_REQUEST", err.Error())
 	}
 	if err != nil {
@@ -125,11 +128,5 @@ func buildCallbackURL(c echo.Context, provider string) string {
 			return fmt.Sprintf("%s/api/auth/oauth/%s/callback", appURL, provider)
 		}
 	}
-	scheme := "http"
-	if c.IsTLS() {
-		scheme = "https"
-	} else if services.GetCachedAppSettings().TrustedProxy.Enabled && c.Request().Header.Get("X-Forwarded-Proto") == "https" {
-		scheme = "https"
-	}
-	return fmt.Sprintf("%s://%s/api/auth/oauth/%s/callback", scheme, c.Request().Host, provider)
+	return ""
 }

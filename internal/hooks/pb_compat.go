@@ -467,10 +467,17 @@ func (e *Engine) extractPBAuthObject(c echo.Context) goja.Value {
 	if role == "<nil>" {
 		role = ""
 	}
+	collection := fmt.Sprint(cm["collection"])
+	if collection == "" || collection == "<nil>" {
+		collection = fmt.Sprint(cm["Collection"])
+	}
+	if collection == "<nil>" {
+		collection = ""
+	}
 	data := map[string]any{
 		"id":    uid,
 		"email": email,
 		"role":  role,
 	}
-	return e.wrapPBRecord("users", data)
+	return e.wrapPBRecord(collection, data)
 }

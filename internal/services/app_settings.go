@@ -29,13 +29,17 @@ type SuperuserIPSettings struct {
 
 // AppSettings stores PocketBase-style Application settings persisted in _settings('app_settings').
 type AppSettings struct {
-	AppName      string               `json:"app_name"`
-	AppURL       string               `json:"app_url"`
-	AccentColor  string               `json:"accent_color"`
-	HideControls bool                 `json:"hide_controls"`
-	Batch        BatchSettings        `json:"batch"`
-	TrustedProxy TrustedProxySettings `json:"trusted_proxy"`
-	SuperuserIPs SuperuserIPSettings  `json:"superuser_ips"`
+	AppName string `json:"app_name"`
+	AppURL  string `json:"app_url"`
+	// AuthCollection is the application auth collection used by OAuth and
+	// legacy-compatible account flows. Empty disables those flows until one is
+	// explicitly configured.
+	AuthCollection string               `json:"auth_collection"`
+	AccentColor    string               `json:"accent_color"`
+	HideControls   bool                 `json:"hide_controls"`
+	Batch          BatchSettings        `json:"batch"`
+	TrustedProxy   TrustedProxySettings `json:"trusted_proxy"`
+	SuperuserIPs   SuperuserIPSettings  `json:"superuser_ips"`
 }
 
 func DefaultAppSettings() AppSettings {
@@ -80,6 +84,7 @@ func SetCachedAppSettings(s AppSettings) {
 	if strings.TrimSpace(s.AccentColor) == "" {
 		s.AccentColor = "#25272d"
 	}
+	s.AuthCollection = strings.TrimSpace(s.AuthCollection)
 	if s.Batch.MaxRequests <= 0 {
 		s.Batch.MaxRequests = 50
 	}

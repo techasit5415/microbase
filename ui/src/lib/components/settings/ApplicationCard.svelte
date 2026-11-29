@@ -124,6 +124,18 @@
 		</div>
 	</div>
 
+	<div class="rounded-[5px] bg-secondary/75 px-3.5 py-2.5 transition focus-within:bg-secondary focus-within:ring-2 focus-within:ring-foreground/15">
+		<label for="auth-collection" class="mb-1 block text-xs font-medium text-muted-foreground">OAuth auth collection</label>
+		<input
+			id="auth-collection"
+			type="text"
+			bind:value={form.auth_collection}
+			placeholder="members"
+			class="w-full bg-transparent font-mono text-sm text-foreground outline-none"
+		/>
+		<p class="mt-1 text-xs text-muted-foreground">Must be an existing Auth collection. Leave blank to disable OAuth sign-in.</p>
+	</div>
+
 	<!-- PocketBase Stacked Accordions -->
 	<div class="divide-y divide-border overflow-hidden rounded-md border border-border bg-card">
 		<!-- 1. Batch Web API -->

@@ -423,9 +423,10 @@ func (p *filterParser) compileDynamicAuthSQL(authTok fToken, op string, valTok f
 		return "", err
 	}
 	authID := authUserIDStr(p.claims)
-	if p.claims != nil && p.claims.Collection != "" && p.claims.Collection != "users" {
+	if p.claims == nil || !models.IsValidIdentifier(p.claims.Collection) {
 		return "FALSE", nil
 	}
+	authTable := p.claims.Collection
 	if authID == "" {
 		if isNegatedOp(op) {
 			return "TRUE", nil
@@ -461,7 +462,7 @@ func (p *filterParser) compileDynamicAuthSQL(authTok fToken, op string, valTok f
 			neg = true
 		}
 		cond := buildJSONBMatchSQL(colExpr, matchOp, valIdx)
-		expr := fmt.Sprintf(`EXISTS (SELECT 1 FROM "users" _au WHERE CAST(_au."id" AS TEXT) = $%d AND %s)`, authIdx, cond)
+		expr := fmt.Sprintf(`EXISTS (SELECT 1 FROM "%s" _au WHERE CAST(_au."id" AS TEXT) = $%d AND %s)`, authTable, authIdx, cond)
 		if neg {
 			return "NOT " + expr, nil
 		}
@@ -482,8 +483,8 @@ func (p *filterParser) compileDynamicAuthSQL(authTok fToken, op string, valTok f
 	}
 	subCond := buildScalarCompSQL(fmt.Sprintf(`_ar."%s"`, subField), matchOp, valIdx)
 	expr := fmt.Sprintf(
-		`EXISTS (SELECT 1 FROM "users" _au JOIN "%s" _ar ON ((jsonb_typeof(to_jsonb(_au."%s")) = 'array' AND to_jsonb(_au."%s") ? CAST(_ar."id" AS TEXT)) OR CAST(_au."%s" AS TEXT) = CAST(_ar."id" AS TEXT)) WHERE CAST(_au."id" AS TEXT) = $%d AND %s)`,
-		rel, rel, rel, rel, authIdx, subCond,
+		`EXISTS (SELECT 1 FROM "%s" _au JOIN "%s" _ar ON ((jsonb_typeof(to_jsonb(_au."%s")) = 'array' AND to_jsonb(_au."%s") ? CAST(_ar."id" AS TEXT)) OR CAST(_au."%s" AS TEXT) = CAST(_ar."id" AS TEXT)) WHERE CAST(_au."id" AS TEXT) = $%d AND %s)`,
+		authTable, rel, rel, rel, rel, authIdx, subCond,
 	)
 	if neg {
 		return "NOT " + expr, nil
@@ -493,6 +494,13 @@ func (p *filterParser) compileDynamicAuthSQL(authTok fToken, op string, valTok f
 
 func (p *filterParser) compileRelationPathSQL(relTok fToken, op string, valTok fToken) (string, error) {
 	parts := strings.Split(relTok.val, ".")
+	// A relation traversal can otherwise become a blind oracle against fields
+	// owned by a different collection. Until the target schema and its view
+	// rule are compiled in this path, non-superusers may only compare relation
+	// IDs, never target fields or second-level relations.
+	if (p.claims == nil || p.claims.Role != "superuser") && (len(parts) != 2 || !strings.EqualFold(parts[1], "id")) {
+		return "", fmt.Errorf("relation field traversal is restricted to superusers")
+	}
 	for _, seg := range parts[1:] {
 		if isSensitiveFilterColumn(seg) {
 			return "", fmt.Errorf("access to sensitive field %q is not allowed in filters", seg)
@@ -902,7 +910,7 @@ func (p *filterParser) resolveValue(tok fToken) (any, bool, error) {
 			if p.claims.Collection != "" {
 				return p.claims.Collection, false, nil
 			}
-			return "users", false, nil
+			return "", false, nil
 		case strings.HasPrefix(lower, "@request.body.") && strings.HasSuffix(lower, ":isset"):
 			field := tok.val[len("@request.body.") : len(tok.val)-len(":isset")]
 			if p.body == nil {
@@ -1084,7 +1092,7 @@ func (e *dataRuleEval) resolve(tok fToken) (any, bool) {
 			if e.claims.Collection != "" {
 				return e.claims.Collection, false
 			}
-			return "users", false
+			return "", false
 		case strings.HasPrefix(lower, "@request.body.") && strings.HasSuffix(lower, ":isset"):
 			field := tok.val[len("@request.body.") : len(tok.val)-len(":isset")]
 			if e.data == nil {

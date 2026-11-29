@@ -2,10 +2,10 @@ package routes
 
 import (
 	"context"
-	"strconv"
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -45,8 +45,12 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 		}
 		e.Use(middleware.CORSWithConfig(middleware.CORSConfig{AllowOrigins: allowed}))
 	} else {
-		slog.Warn("CORS_ORIGINS is not set; defaulting to wildcard (*) CORS — set CORS_ORIGINS in production")
-		e.Use(middleware.CORS())
+		if cfg != nil && !cfg.Dev {
+			slog.Warn("CORS_ORIGINS is not set; cross-origin browser requests are disabled")
+		} else {
+			slog.Warn("CORS_ORIGINS is not set; allowing wildcard CORS in development")
+			e.Use(middleware.CORS())
+		}
 	}
 	e.Use(middlewares.RequestLogger())
 
@@ -94,9 +98,6 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 		schemaCtrl := controllers.NewSchemaController(colService)
 		recCtrl := controllers.NewRecordController(recService, colService)
 		colAuthCtrl := controllers.NewCollectionAuthController(pool, colService, authService)
-		authCtrl := controllers.NewAuthController(authService, colService)
-		authExtraCtrl := controllers.NewAuthExtraController(pool, authService, cacheStore)
-		authExtraCtrl.SetConfig(cfg)
 		superCtrl := controllers.NewSuperuserController(superService)
 		oauthCtrl := controllers.NewOAuthController(oauthService)
 		realtimeCtrl := controllers.NewRealtimeController(hub, recService, colService)
@@ -188,26 +189,9 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 
 		// Auth, Superusers & OAuth2/OIDC endpoints.
 		api.GET("/auth/methods", oauthCtrl.AuthMethods)
-		api.POST("/auth/register", authCtrl.Register, middlewares.OptionalAuth(authService))
-		api.POST("/auth/login", authCtrl.Login)
-		api.GET("/auth/me", authCtrl.Me, middlewares.RequireAuth(authService))
-		api.POST("/auth/refresh", authExtraCtrl.Refresh, middlewares.RequireAuth(authService))
-		api.POST("/auth/request-verification", authExtraCtrl.RequestVerification)
-		api.POST("/auth/confirm-verification", authExtraCtrl.ConfirmVerification)
-		api.POST("/auth/request-password-reset", authExtraCtrl.RequestPasswordReset)
-		api.POST("/auth/confirm-password-reset", authExtraCtrl.ConfirmPasswordReset)
-		api.POST("/auth/request-email-change", authExtraCtrl.RequestEmailChange, middlewares.RequireAuth(authService))
-		api.POST("/auth/confirm-email-change", authExtraCtrl.ConfirmEmailChange)
-		api.POST("/auth/request-otp", authExtraCtrl.RequestOTP)
-		api.POST("/auth/auth-with-otp", authExtraCtrl.AuthWithOTP)
-		api.POST("/users/:id/impersonate", authExtraCtrl.Impersonate, adminOnly)
-		api.GET("/settings/auth-options", authExtraCtrl.GetAuthOptions, adminOnly)
-		api.PUT("/settings/auth-options", authExtraCtrl.UpdateAuthOptions, adminOnly)
-		usersGroup := api.Group("/users", middlewares.OptionalAuth(authService))
-		usersGroup.GET("", authCtrl.ListUsers)
-		usersGroup.GET("/:id", authCtrl.GetUser)
-		usersGroup.PATCH("/:id", authCtrl.UpdateUser)
-		usersGroup.DELETE("/:id", authCtrl.DeleteUser)
+		// Authentication is collection-scoped. Use
+		// /api/collections/:name/{register,auth-with-password,auth-refresh};
+		// no implicit `users` collection or legacy /api/users surface exists.
 		api.GET("/superusers/status", superCtrl.Status)
 		api.POST("/superusers/setup", superCtrl.Setup)
 		api.POST("/superusers/login", superCtrl.Login)

@@ -111,14 +111,15 @@ func (h *FileController) Serve(c echo.Context) error {
 		return response.Error(c, http.StatusBadRequest, "INVALID_FILENAME", "invalid filename")
 	}
 
-	// If a short-lived file ?token=... is provided, validate it strictly.
-	// If ?protected=1 is requested, require either a valid file token or an authenticated session.
+	// A download must always carry either a short-lived file token or an
+	// authenticated session.  Never let a client-declared `protected` flag
+	// decide whether access control applies.
 	fileTok := strings.TrimSpace(c.QueryParam("token"))
 	if fileTok != "" && h.auth != nil {
 		if _, err := h.auth.ValidateFileToken(fileTok); err != nil {
 			return response.Error(c, http.StatusForbidden, "INVALID_FILE_TOKEN", "invalid or expired file token")
 		}
-	} else if c.QueryParam("protected") == "1" && h.auth != nil && middlewares.GetAuthClaims(c) == nil {
+	} else if h.auth == nil || middlewares.GetAuthClaims(c) == nil {
 		return response.Error(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication or valid file token required")
 	}
 

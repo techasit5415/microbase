@@ -43,7 +43,7 @@ func buildWhereClause(
 	if q := strings.TrimSpace(opts.Search); q != "" {
 		textCols := []string{`coalesce(CAST("id" AS TEXT), '')`}
 		seen := map[string]bool{"id": true}
-		if col.Name == "users" || col.Type == "auth" {
+		if col.Type == "auth" {
 			textCols = append(textCols, `coalesce("email", '')`)
 			seen["email"] = true
 		}

@@ -356,6 +356,8 @@ func loadSMTPFromEnv() SMTPEnvConfig {
 }
 
 func loadOAuthOverridesFromEnv() map[string]OAuthEnvOverride {
+	// `scikmitl` is a configurable provider slot only; no institution endpoint
+	// or credential is embedded in the binary.
 	providers := []string{"google", "discord", "oidc", "scikmitl"}
 	out := make(map[string]OAuthEnvOverride)
 	for _, p := range providers {

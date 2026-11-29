@@ -19,7 +19,7 @@ func ruleAllowedFields(col *models.Collection) map[string]models.FieldDef {
 	for _, f := range col.Fields {
 		allowed[f.Name] = f
 	}
-	if col.Name == "users" || col.Type == "auth" {
+	if col.Type == "auth" {
 		allowed["email"] = models.FieldDef{Name: "email", Type: "email"}
 		allowed["role"] = models.FieldDef{Name: "role", Type: "text"}
 		allowed["verified"] = models.FieldDef{Name: "verified", Type: "bool"}

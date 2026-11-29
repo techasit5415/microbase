@@ -53,15 +53,8 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		);`,
-		`DO $$
-		BEGIN
-			IF to_regclass('public._users') IS NOT NULL AND to_regclass('public.users') IS NULL THEN
-				ALTER TABLE "_users" RENAME TO "users";
-			END IF;
-		END $$;`,
 		// Auth collections are user-defined.  In particular, do not create a
-		// legacy "users" table during bootstrap: an application can create any
-		// named auth collection when it actually needs one.
+		// Auth collections are user-defined and created only when needed.
 		`CREATE TABLE IF NOT EXISTS _superusers (
 			id            TEXT PRIMARY KEY,
 			email         TEXT UNIQUE NOT NULL,
@@ -120,38 +113,20 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 		`ALTER TABLE _webhooks ADD COLUMN IF NOT EXISTS max_retries INT NOT NULL DEFAULT 3;`,
 		`ALTER TABLE _webhooks ADD COLUMN IF NOT EXISTS last_run_at TIMESTAMPTZ;`,
 		`ALTER TABLE _webhooks ADD COLUMN IF NOT EXISTS last_status TEXT NOT NULL DEFAULT '';`,
-		`UPDATE _collections SET type = 'auth' WHERE name = 'users';`,
-		`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS verified BOOLEAN NOT NULL DEFAULT FALSE;`,
-		`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS email_visibility BOOLEAN NOT NULL DEFAULT FALSE;`,
-		`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS token_key TEXT NOT NULL DEFAULT '';`,
-		`UPDATE "users" SET token_key = md5(random()::text || clock_timestamp()::text || id::text) WHERE token_key = '';`,
-		`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_token_key ON "users" (token_key) WHERE token_key <> '';`,
-		`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS name TEXT NOT NULL DEFAULT '';`,
-		`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS avatar TEXT NOT NULL DEFAULT '';`,
-		`INSERT INTO _collections (name, type, fields, api_rules, indexes)
-		 VALUES (
-			'users', 'auth',
-			'[{"name":"name","type":"text"},{"name":"avatar","type":"file","max_select":1}]'::jsonb,
-			'{}'::jsonb,
-			'[]'::jsonb
-		 )
-		 ON CONFLICT (name) DO NOTHING;`,
 		`INSERT INTO _oauth_providers (name, display_name) VALUES
 			('google', 'Google'),
 			('discord', 'Discord'),
-			('oidc', 'OpenID Connect (OIDC)')
+			('oidc', 'OpenID Connect (OIDC)'),
+			('scikmitl', 'KMITL OAuth')
 		ON CONFLICT (name) DO NOTHING;`,
-		`INSERT INTO _oauth_providers (name, display_name, auth_url, token_url, userinfo_url, profile_api_url, scopes)
-		 VALUES (
-			'scikmitl',
-			'KMITL Science IAM (OIDC)',
-			'https://iam.science.kmitl.ac.th/o/oauth2/auth',
-			'https://api.science.kmitl.ac.th/iam/oidc2/token',
-			'https://api.science.kmitl.ac.th/iam/oidc2/userinfo',
-			'https://api.science.kmitl.ac.th/iam/o/v2/users/email/{email}',
-			'openid email profile'
-		 )
-		 ON CONFLICT (name) DO NOTHING;`,
+		// Remove only the historical built-in KMITL endpoint defaults. Values a
+		// deployment has changed itself are preserved for the administrator.
+		`UPDATE _oauth_providers
+		 SET enabled = FALSE, auth_url = '', token_url = '', userinfo_url = '', profile_api_url = '', scopes = 'openid email profile'
+		 WHERE name = 'scikmitl'
+		   AND auth_url = 'https://iam.science.kmitl.ac.th/o/oauth2/auth'
+		   AND token_url = 'https://api.science.kmitl.ac.th/iam/oidc2/token'
+		   AND userinfo_url = 'https://api.science.kmitl.ac.th/iam/oidc2/userinfo';`,
 		`CREATE TABLE IF NOT EXISTS _crons (
 			id          TEXT PRIMARY KEY,
 			expression  TEXT NOT NULL,
@@ -168,11 +143,13 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 		`CREATE TABLE IF NOT EXISTS _oauth_accounts (
 			id               BIGSERIAL PRIMARY KEY,
 			user_id          TEXT NOT NULL,
+			auth_collection  TEXT NOT NULL DEFAULT '',
 			provider         TEXT NOT NULL,
 			provider_user_id TEXT NOT NULL,
 			created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 			UNIQUE (provider, provider_user_id)
 		);`,
+		`ALTER TABLE _oauth_accounts ADD COLUMN IF NOT EXISTS auth_collection TEXT NOT NULL DEFAULT '';`,
 		`DO $$
 		BEGIN
 			IF EXISTS (

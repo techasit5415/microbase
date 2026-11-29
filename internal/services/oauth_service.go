@@ -26,24 +26,25 @@ const (
 )
 
 var (
-	ErrProviderNotFound = errors.New("oauth provider not found")
-	ErrInvalidState     = errors.New("invalid or expired oauth state")
-	ErrInvalidCode      = errors.New("invalid or expired exchange code")
+	ErrProviderNotFound            = errors.New("oauth provider not found")
+	ErrInvalidState                = errors.New("invalid or expired oauth state")
+	ErrInvalidCode                 = errors.New("invalid or expired exchange code")
+	ErrAuthCollectionNotConfigured = errors.New("oauth auth_collection is not configured")
 )
 
 // UpdateProviderRequest is the payload accepted by PUT /api/oauth/providers/:name.
 type UpdateProviderRequest struct {
-	DisplayName  string            `json:"display_name"`
-	Enabled      bool              `json:"enabled"`
-	ClientID     string            `json:"client_id"`
-	ClientSecret string            `json:"client_secret"`
-	IssuerURL    string            `json:"issuer_url"`
-	AuthURL      string            `json:"auth_url"`
-	TokenURL     string            `json:"token_url"`
-	UserInfoURL   string            `json:"userinfo_url"`
-	ProfileAPIURL string            `json:"profile_api_url"`
-	ProfileAPIKey string            `json:"profile_api_key"`
-	Scopes       string            `json:"scopes"`
+	DisplayName   string              `json:"display_name"`
+	Enabled       bool                `json:"enabled"`
+	ClientID      string              `json:"client_id"`
+	ClientSecret  string              `json:"client_secret"`
+	IssuerURL     string              `json:"issuer_url"`
+	AuthURL       string              `json:"auth_url"`
+	TokenURL      string              `json:"token_url"`
+	UserInfoURL   string              `json:"userinfo_url"`
+	ProfileAPIURL string              `json:"profile_api_url"`
+	ProfileAPIKey string              `json:"profile_api_key"`
+	Scopes        string              `json:"scopes"`
 	FieldMapping  map[string]string   `json:"field_mapping"`
 	AllowedClaims map[string][]string `json:"allowed_claims"`
 }
@@ -65,8 +66,9 @@ type AuthMethodsResponse struct {
 }
 
 type oauthStatePayload struct {
-	Provider   string `json:"provider"`
-	RedirectTo string `json:"redirect_to,omitempty"`
+	Provider       string `json:"provider"`
+	RedirectTo     string `json:"redirect_to,omitempty"`
+	AuthCollection string `json:"auth_collection"`
 }
 
 // OAuthCallbackResult contains either a direct AuthResponse or a redirect URL with one-time code.
@@ -281,6 +283,10 @@ func isAllowedRedirectURL(raw string) bool {
 
 // StartAuth stores CSRF state (and optional external app redirect_to) in CacheStore.
 func (s *OAuthService) StartAuth(ctx context.Context, providerName, callbackURL, redirectTo string) (string, error) {
+	authCollection, err := s.authCollection(ctx)
+	if err != nil {
+		return "", err
+	}
 	if redirectTo != "" {
 		if !isAllowedRedirectURL(redirectTo) {
 			return "", fmt.Errorf("%w: redirect_to origin is not in allowed origins", ErrInvalidInput)
@@ -299,8 +305,9 @@ func (s *OAuthService) StartAuth(ctx context.Context, providerName, callbackURL,
 
 	state := generateRandomHex(16)
 	payload, _ := json.Marshal(oauthStatePayload{
-		Provider:   providerName,
-		RedirectTo: redirectTo,
+		Provider:       providerName,
+		RedirectTo:     redirectTo,
+		AuthCollection: authCollection,
 	})
 	if err := s.cache.Set(ctx, oauthStateKey(state), string(payload), oauthStateTTL); err != nil {
 		return "", fmt.Errorf("store oauth state: %w", err)
@@ -352,12 +359,12 @@ func (s *OAuthService) HandleCallback(ctx context.Context, providerName, code, s
 		return nil, fmt.Errorf("%w: %v", ErrForbidden, err)
 	}
 
-	user, err := s.findOrCreateUser(ctx, extUser)
+	user, err := s.findOrCreateUser(ctx, stateData.AuthCollection, extUser)
 	if err != nil {
 		return nil, err
 	}
 
-	token, err := s.auth.GenerateToken(*user)
+	token, err := s.auth.GenerateCollectionToken(stateData.AuthCollection, user.ID, user.Email, user.Role)
 	if err != nil {
 		return nil, err
 	}
@@ -438,7 +445,22 @@ func (s *OAuthService) getProviderConfig(ctx context.Context, name string) (*oau
 	return &p, nil
 }
 
-func (s *OAuthService) findOrCreateUser(ctx context.Context, ext *oauth.ExternalUser) (*models.User, error) {
+func (s *OAuthService) authCollection(ctx context.Context) (string, error) {
+	name := strings.TrimSpace(GetCachedAppSettings().AuthCollection)
+	if !models.IsValidIdentifier(name) {
+		return "", ErrAuthCollectionNotConfigured
+	}
+	var exists bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM _collections WHERE name = $1 AND type = 'auth')`, name).Scan(&exists); err != nil || !exists {
+		return "", ErrAuthCollectionNotConfigured
+	}
+	return name, nil
+}
+
+func (s *OAuthService) findOrCreateUser(ctx context.Context, authCollection string, ext *oauth.ExternalUser) (*models.User, error) {
+	if !models.IsValidIdentifier(authCollection) {
+		return nil, ErrAuthCollectionNotConfigured
+	}
 	email := strings.ToLower(strings.TrimSpace(ext.Email))
 
 	tx, err := s.pool.Begin(ctx)
@@ -448,18 +470,18 @@ func (s *OAuthService) findOrCreateUser(ctx context.Context, ext *oauth.External
 	defer tx.Rollback(ctx)
 
 	var user models.User
-	err = tx.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, fmt.Sprintf(`
 		SELECT u.id::text, u.email, COALESCE(u.password_hash, ''), COALESCE(u.role, 'user'), u.created_at, u.updated_at
 		FROM _oauth_accounts oa
-		JOIN "users" u ON u.id::text = oa.user_id::text
-		WHERE oa.provider = $1 AND oa.provider_user_id = $2`,
-		ext.Provider, ext.ProviderUserID,
+		JOIN "%s" u ON u.id::text = oa.user_id::text
+		WHERE oa.provider = $1 AND oa.provider_user_id = $2 AND oa.auth_collection = $3`, authCollection),
+		ext.Provider, ext.ProviderUserID, authCollection,
 	).Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Role, &user.CreatedAt, &user.UpdatedAt)
 	if err == nil {
 		if err := tx.Commit(ctx); err != nil {
 			return nil, err
 		}
-		s.syncExtraFields(ctx, user.ID, ext.ExtraFields)
+		s.syncExtraFields(ctx, authCollection, user.ID, ext.ExtraFields)
 		return &user, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -467,51 +489,33 @@ func (s *OAuthService) findOrCreateUser(ctx context.Context, ext *oauth.External
 	}
 
 	// Try matching an existing user by email first (supports migrated TEXT-ID users without touching id).
-	err = tx.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, fmt.Sprintf(`
 		SELECT id::text, email, COALESCE(password_hash, ''), COALESCE(role, 'user'), created_at, updated_at
-		FROM "users"
+		FROM "%s"
 		WHERE LOWER(email) = LOWER($1)
-		LIMIT 1`,
+		LIMIT 1`, authCollection),
 		email,
 	).Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Role, &user.CreatedAt, &user.UpdatedAt)
 
 	if errors.Is(err, pgx.ErrNoRows) {
-		// Check whether "users".id is TEXT without a default (PocketBase-migrated schema).
-		var idDataType string
-		var idDefault *string
-		_ = tx.QueryRow(ctx, `
-			SELECT data_type, column_default
-			FROM information_schema.columns
-			WHERE table_schema = current_schema() AND table_name = 'users' AND column_name = 'id'`).Scan(&idDataType, &idDefault)
-
-		if idDataType == "text" && (idDefault == nil || *idDefault == "") {
-			newID := generateRandomHex(8)[:15]
-			err = tx.QueryRow(ctx, `
-				INSERT INTO "users" (id, email)
-				VALUES ($1, $2)
-				ON CONFLICT (email) DO UPDATE SET updated_at = NOW()
-				RETURNING id::text, email, COALESCE(password_hash, ''), COALESCE(role, 'user'), created_at, updated_at`,
-				newID, email,
-			).Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Role, &user.CreatedAt, &user.UpdatedAt)
-		} else {
-			err = tx.QueryRow(ctx, `
-				INSERT INTO "users" (email)
-				VALUES ($1)
-				ON CONFLICT (email) DO UPDATE SET updated_at = NOW()
-				RETURNING id::text, email, COALESCE(password_hash, ''), COALESCE(role, 'user'), created_at, updated_at`,
-				email,
-			).Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Role, &user.CreatedAt, &user.UpdatedAt)
-		}
+		newID := GenerateFromPattern("[a-z0-9]{15}")
+		err = tx.QueryRow(ctx, fmt.Sprintf(`
+			INSERT INTO "%s" (id, email)
+			VALUES ($1, $2)
+			ON CONFLICT (email) DO UPDATE SET updated_at = NOW()
+			RETURNING id::text, email, COALESCE(password_hash, ''), COALESCE(role, 'user'), created_at, updated_at`, authCollection),
+			newID, email,
+		).Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Role, &user.CreatedAt, &user.UpdatedAt)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("upsert oauth user: %w", err)
 	}
 
 	_, err = tx.Exec(ctx, `
-		INSERT INTO _oauth_accounts (user_id, provider, provider_user_id)
-		VALUES ($1, $2, $3)
+		INSERT INTO _oauth_accounts (user_id, provider, provider_user_id, auth_collection)
+		VALUES ($1, $2, $3, $4)
 		ON CONFLICT (provider, provider_user_id) DO UPDATE SET user_id = EXCLUDED.user_id`,
-		user.ID, ext.Provider, ext.ProviderUserID,
+		user.ID, ext.Provider, ext.ProviderUserID, authCollection,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("link oauth account: %w", err)
@@ -520,7 +524,7 @@ func (s *OAuthService) findOrCreateUser(ctx context.Context, ext *oauth.External
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	s.syncExtraFields(ctx, user.ID, ext.ExtraFields)
+	s.syncExtraFields(ctx, authCollection, user.ID, ext.ExtraFields)
 	return &user, nil
 }
 
@@ -533,7 +537,7 @@ func generateRandomHex(n int) string {
 	return hex.EncodeToString(b)
 }
 
-func (s *OAuthService) syncExtraFields(ctx context.Context, userID string, extra map[string]any) {
+func (s *OAuthService) syncExtraFields(ctx context.Context, authCollection, userID string, extra map[string]any) {
 	if len(extra) == 0 {
 		return
 	}
@@ -541,6 +545,6 @@ func (s *OAuthService) syncExtraFields(ctx context.Context, userID string, extra
 		if !models.IsValidIdentifier(col) || col == "id" || col == "email" || col == "password" || col == "password_hash" || col == "role" || col == "token_key" || col == "verified" {
 			continue
 		}
-		_, _ = s.pool.Exec(ctx, fmt.Sprintf(`UPDATE users SET "%s" = $2, updated_at = NOW() WHERE id::text = $1`, col), userID, val)
+		_, _ = s.pool.Exec(ctx, fmt.Sprintf(`UPDATE "%s" SET "%s" = $2, updated_at = NOW() WHERE id::text = $1`, authCollection, col), userID, val)
 	}
 }

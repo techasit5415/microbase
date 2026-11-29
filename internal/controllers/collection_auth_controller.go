@@ -28,9 +28,6 @@ func NewCollectionAuthController(pool *pgxpool.Pool, colSvc *services.Collection
 }
 
 func authTableName(col *models.Collection) string {
-	if col.Name == "users" {
-		return "users"
-	}
 	return col.Name
 }
 
@@ -40,7 +37,7 @@ func (h *CollectionAuthController) Register(c echo.Context) error {
 	if err != nil {
 		return response.Error(c, http.StatusNotFound, "COLLECTION_NOT_FOUND", "collection not found")
 	}
-	if col.Type != "auth" && col.Name != "users" {
+	if col.Type != "auth" {
 		return response.Error(c, http.StatusBadRequest, "NOT_AUTH_COLLECTION", "collection is not an auth collection")
 	}
 
@@ -71,14 +68,11 @@ func (h *CollectionAuthController) Register(c echo.Context) error {
 	idx := 4
 
 	if col.IDType == "text" {
-		idVal := strings.TrimSpace(fmt.Sprint(raw["id"]))
-		if idVal == "" || idVal == "<nil>" {
-			pat := col.IDAutogeneratePattern
-			if pat == "" {
-				pat = "[a-z0-9]{15}"
-			}
-			idVal = services.GenerateFromPattern(pat)
+		pat := col.IDAutogeneratePattern
+		if pat == "" {
+			pat = "[a-z0-9]{15}"
 		}
+		idVal := services.GenerateFromPattern(pat)
 		cols = append(cols, "id")
 		placeholders = append(placeholders, fmt.Sprintf("$%d", idx))
 		args = append(args, idVal)
@@ -150,7 +144,7 @@ func (h *CollectionAuthController) AuthWithPassword(c echo.Context) error {
 	if err != nil {
 		return response.Error(c, http.StatusNotFound, "COLLECTION_NOT_FOUND", "collection not found")
 	}
-	if col.Type != "auth" && col.Name != "users" {
+	if col.Type != "auth" {
 		return response.Error(c, http.StatusBadRequest, "NOT_AUTH_COLLECTION", "collection is not an auth collection")
 	}
 
@@ -221,7 +215,7 @@ func (h *CollectionAuthController) AuthRefresh(c echo.Context) error {
 	if err != nil {
 		return response.Error(c, http.StatusNotFound, "COLLECTION_NOT_FOUND", "collection not found")
 	}
-	if claims.Collection != col.Name || claims.RecordID == "" || (col.Type != "auth" && col.Name != "users") {
+	if claims.Collection != col.Name || claims.RecordID == "" || col.Type != "auth" {
 		return response.Error(c, http.StatusUnauthorized, "UNAUTHORIZED", "invalid collection session")
 	}
 	var email, role string

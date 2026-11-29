@@ -50,16 +50,15 @@ func (s *CollectionService) ImportSchema(ctx context.Context, payload models.Sch
 	for _, colReq := range ordered {
 		_, createErr := s.Create(ctx, colReq)
 		if errors.Is(createErr, ErrCollectionExists) {
-			// If built-in "users" already exists, merge any newly imported custom fields/rules/indexes.
-			if colReq.Name == "users" && (len(colReq.Fields) > 0 || len(colReq.APIRules) > 0 || len(colReq.Indexes) > 0) {
-				if existing, getErr := s.GetByName(ctx, "users"); getErr == nil {
+			if len(colReq.Fields) > 0 || len(colReq.APIRules) > 0 || len(colReq.Indexes) > 0 {
+				if existing, getErr := s.GetByName(ctx, colReq.Name); getErr == nil {
 					mergedFields := mergeFieldDefs(existing.Fields, colReq.Fields)
 					mergedRules := existing.APIRules
 					if len(colReq.APIRules) > 0 {
 						mergedRules = colReq.APIRules
 					}
 					mergedIndexes := mergeIndexDefs(existing.Indexes, colReq.Indexes)
-					if _, updErr := s.Update(ctx, "users", mergedFields, mergedRules, mergedIndexes, existing.ViewQuery); updErr != nil {
+					if _, updErr := s.Update(ctx, colReq.Name, mergedFields, mergedRules, mergedIndexes, existing.ViewQuery); updErr != nil {
 						return created, skipped, fmt.Errorf("import merge %q: %w", colReq.Name, updErr)
 					}
 				}
@@ -141,19 +140,19 @@ func orderCollectionsByRelationDeps(cols []models.CreateCollectionRequest) []mod
 
 // pbCollection models a PocketBase pb_schema.json collection entry (v0.22 and v0.23+).
 type pbCollection struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	Type       string     `json:"type"`
-	System     bool       `json:"system"`
-	ViewQuery  string     `json:"viewQuery"`
-	ListRule   *string    `json:"listRule"`
-	ViewRule   *string    `json:"viewRule"`
-	CreateRule *string    `json:"createRule"`
-	UpdateRule *string    `json:"updateRule"`
-	DeleteRule *string    `json:"deleteRule"`
-	Fields     []pbField  `json:"fields"`
-	Schema     []pbField  `json:"schema"` // PocketBase <= v0.22
-	Indexes    []string   `json:"indexes"`
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	Type       string    `json:"type"`
+	System     bool      `json:"system"`
+	ViewQuery  string    `json:"viewQuery"`
+	ListRule   *string   `json:"listRule"`
+	ViewRule   *string   `json:"viewRule"`
+	CreateRule *string   `json:"createRule"`
+	UpdateRule *string   `json:"updateRule"`
+	DeleteRule *string   `json:"deleteRule"`
+	Fields     []pbField `json:"fields"`
+	Schema     []pbField `json:"schema"` // PocketBase <= v0.22
+	Indexes    []string  `json:"indexes"`
 }
 
 type pbField struct {
@@ -194,7 +193,10 @@ func ParsePocketBaseSchema(raw []byte) (models.SchemaExport, error) {
 		return models.SchemaExport{}, err
 	}
 
-	idToName := map[string]string{"_pb_users_auth_": "users"}
+	// PocketBase system collection IDs don't encode a portable target name.
+	// Callers must map them explicitly after import instead of silently creating
+	// or assuming an application collection called "users".
+	idToName := map[string]string{}
 	for _, c := range pbCols {
 		if c.ID != "" && c.Name != "" {
 			idToName[c.ID] = c.Name

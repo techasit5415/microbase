@@ -72,10 +72,10 @@ func runSuperuserCLI(args []string) {
 		os.Exit(1)
 	}
 	_, err = pool.Exec(ctx, `
-		INSERT INTO _superusers (email, password_hash)
-		VALUES ($1, $2)
+		INSERT INTO _superusers (id, email, password_hash)
+		VALUES ($1, $2, $3)
 		ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash, updated_at = NOW()`,
-		email, hash,
+		services.GenerateFromPattern("[a-z0-9]{15}"), email, hash,
 	)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "superuser upsert failed: %v\n", err)

@@ -54,7 +54,7 @@ type RequestLogEntry struct {
 	RemoteIP   string    `json:"remote_ip,omitempty"`
 	Referer    string    `json:"referer,omitempty"`
 	UserAgent  string    `json:"user_agent,omitempty"`
-	Auth       string    `json:"auth,omitempty"` // "_superusers", "users", custom auth collection, or empty
+	Auth       string    `json:"auth,omitempty"` // "_superusers", a custom auth collection, or empty
 	AuthRole   string    `json:"auth_role,omitempty"`
 	AuthEmail  string    `json:"auth_email,omitempty"`
 	AuthID     string    `json:"auth_id,omitempty"`
@@ -383,8 +383,6 @@ func RequestLogger() echo.MiddlewareFunc {
 					authCol = "_superusers"
 				case claims.Collection != "":
 					authCol = claims.Collection
-				default:
-					authCol = "users"
 				}
 			}
 
