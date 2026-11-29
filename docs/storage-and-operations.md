@@ -145,9 +145,13 @@ If your collections do **not** use any `vector` field types and `pgvector` was o
 
 ## Cron Jobs
 
-Manage scheduled maintenance jobs in **Settings → Crons** (`/_/settings/crons`):
+Manage scheduled maintenance jobs in **Settings → Crons** (`/_/settings/crons`) with live **human-readable schedule & next run time** previews:
 - `GET /api/crons` — List jobs (including editable built-in system jobs `__mbLogsPrune__` and `__mbAutoBackup__`).
 - `POST /api/crons` / `PATCH /api/crons/:id` / `DELETE /api/crons/:id` — Create, edit schedule/enabled/retention (`max_backups`), or delete custom schedules.
+- **Action Types**:
+  - `http`: HTTP Request / Webhook with `method`, `payload`, **Custom Headers JSON**, and encrypted **Bearer Token** (`auth_token`).
+  - `sql`: Scheduled PostgreSQL query.
+  - `email`: Scheduled SMTP email (`target` = comma-separated recipients, `payload` = `{"subject":"...","body":"..."}`) using configured Mail Settings.
 - `POST /api/crons/:id/run` — Trigger any job immediately on demand.
 - `GET /api/crons/:id/logs` — View the latest 50 execution history records (status, duration in ms, timestamp).
 - **Backup Retention (`__mbAutoBackup__`)**: Configure `max_backups` (default `7`, set `0` to keep all) to automatically prune older `microbase_*.sql` files after each scheduled or manual backup run.
