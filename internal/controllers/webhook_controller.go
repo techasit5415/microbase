@@ -41,6 +41,28 @@ func (h *WebhookController) Create(c echo.Context) error {
 	return response.Created(c, w)
 }
 
+func (h *WebhookController) Update(c echo.Context) error {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		return response.Error(c, http.StatusBadRequest, "INVALID_ID", "invalid webhook id")
+	}
+	var req services.CreateWebhookInput
+	if err := c.Bind(&req); err != nil {
+		return response.Error(c, http.StatusBadRequest, "INVALID_JSON", "invalid request body")
+	}
+	w, err := h.service.Update(c.Request().Context(), id, req)
+	if errors.Is(err, services.ErrInvalidInput) {
+		return response.Error(c, http.StatusBadRequest, "INVALID_INPUT", err.Error())
+	}
+	if errors.Is(err, services.ErrRecordNotFound) {
+		return response.Error(c, http.StatusNotFound, "NOT_FOUND", "webhook not found")
+	}
+	if err != nil {
+		return response.Error(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+	}
+	return response.OK(c, w)
+}
+
 func (h *WebhookController) Toggle(c echo.Context) error {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {

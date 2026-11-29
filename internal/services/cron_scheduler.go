@@ -3,10 +3,12 @@ package services
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/smtp"
 	"net/url"
 	"os"
 	"os/exec"
@@ -18,22 +20,26 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/techasit5415/microbase/internal/config"
 )
 
 // CronJob represents a scheduled job (built-in or user-defined).
 type CronJob struct {
-	ID          string     `json:"id"`
-	Expression  string     `json:"expression"`
-	Kind        string     `json:"kind"` // "system" | "http" | "sql"
-	Target      string     `json:"target,omitempty"`
-	Method      string     `json:"method,omitempty"`
-	Payload     string     `json:"payload,omitempty"`
-	Description string     `json:"description"`
-	Enabled     bool       `json:"enabled"`
-	IsSystem    bool       `json:"is_system"`
-	MaxBackups  int        `json:"max_backups,omitempty"`
-	LastRunAt   *time.Time `json:"last_run_at,omitempty"`
-	LastStatus  string     `json:"last_status,omitempty"`
+	ID          string            `json:"id"`
+	Expression  string            `json:"expression"`
+	Kind        string            `json:"kind"` // "system" | "http" | "sql" | "email"
+	Target      string            `json:"target,omitempty"`
+	Method      string            `json:"method,omitempty"`
+	Payload     string            `json:"payload,omitempty"`
+	Headers     map[string]string `json:"headers,omitempty"`
+	AuthToken   string            `json:"auth_token,omitempty"`
+	HasToken    bool              `json:"has_token,omitempty"`
+	Description string            `json:"description"`
+	Enabled     bool              `json:"enabled"`
+	IsSystem    bool              `json:"is_system"`
+	MaxBackups  int               `json:"max_backups,omitempty"`
+	LastRunAt   *time.Time        `json:"last_run_at,omitempty"`
+	LastStatus  string            `json:"last_status,omitempty"`
 }
 
 // CronRunLog stores one execution history record for a cron job.
@@ -212,11 +218,16 @@ func PruneOldBackups(backupDir string, maxKeep int) int {
 	return removed
 }
 
-// ExecuteCustomCron runs a custom HTTP or SQL cron job and persists last_run_at, last_status & _cron_logs.
-func ExecuteCustomCron(ctx context.Context, pool *pgxpool.Pool, job CronJob) (string, error) {
+// ExecuteCustomCron runs a custom HTTP, SQL, or Email cron job and persists last_run_at, last_status & _cron_logs.
+func ExecuteCustomCron(ctx context.Context, pool *pgxpool.Pool, job CronJob, appCfg ...*config.Config) (string, error) {
 	start := time.Now()
 	runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+
+	var cfg *config.Config
+	if len(appCfg) > 0 {
+		cfg = appCfg[0]
+	}
 
 	var statusMsg string
 	var runErr error
@@ -248,6 +259,22 @@ func ExecuteCustomCron(ctx context.Context, pool *pgxpool.Pool, job CronJob) (st
 				req.Header.Set("Content-Type", "application/json")
 			}
 			req.Header.Set("User-Agent", "Microbase-Cron/1.0")
+			if tok := strings.TrimSpace(job.AuthToken); tok != "" {
+				if dec, decErr := DecryptSecret(tok); decErr == nil {
+					tok = dec
+				}
+				if strings.HasPrefix(strings.ToLower(tok), "bearer ") || strings.HasPrefix(strings.ToLower(tok), "basic ") {
+					req.Header.Set("Authorization", tok)
+				} else {
+					req.Header.Set("Authorization", "Bearer "+tok)
+				}
+			}
+			for k, v := range job.Headers {
+				k = strings.TrimSpace(k)
+				if k != "" && !strings.ContainsAny(k+v, "\r\n") {
+					req.Header.Set(k, v)
+				}
+			}
 			resp, err := NewSafeHTTPClient(15 * time.Second).Do(req)
 			if err != nil {
 				runErr = err
@@ -263,6 +290,14 @@ func ExecuteCustomCron(ctx context.Context, pool *pgxpool.Pool, job CronJob) (st
 				}
 			}
 		}
+	case "email":
+		err := sendCronEmail(runCtx, pool, cfg, job)
+		if err != nil {
+			runErr = err
+			statusMsg = "error: " + err.Error()
+		} else {
+			statusMsg = fmt.Sprintf("ok (emailed %s)", job.Target)
+		}
 	default:
 		runErr = fmt.Errorf("unsupported cron kind %q", job.Kind)
 		statusMsg = "error: " + runErr.Error()
@@ -272,12 +307,103 @@ func ExecuteCustomCron(ctx context.Context, pool *pgxpool.Pool, job CronJob) (st
 	return statusMsg, runErr
 }
 
+type cronMailSettings struct {
+	Enabled       bool   `json:"enabled"`
+	Host          string `json:"host"`
+	Port          int    `json:"port"`
+	Username      string `json:"username"`
+	Password      string `json:"password"`
+	SenderName    string `json:"sender_name"`
+	SenderAddress string `json:"sender_address"`
+}
+
+func sendCronEmail(ctx context.Context, pool *pgxpool.Pool, appCfg *config.Config, job CronJob) error {
+	var mc cronMailSettings
+	if appCfg != nil && appCfg.SMTP.Managed {
+		mc = cronMailSettings{
+			Enabled:       appCfg.SMTP.Enabled,
+			Host:          appCfg.SMTP.Host,
+			Port:          appCfg.SMTP.Port,
+			Username:      appCfg.SMTP.Username,
+			Password:      appCfg.SMTP.Password,
+			SenderName:    appCfg.SMTP.SenderName,
+			SenderAddress: appCfg.SMTP.SenderAddress,
+		}
+	} else if pool != nil {
+		var raw string
+		_ = pool.QueryRow(ctx, `SELECT value FROM _settings WHERE key = 'mail_config'`).Scan(&raw)
+		if raw != "" {
+			_ = json.Unmarshal([]byte(raw), &mc)
+		}
+		if mc.Password != "" {
+			if dec, err := DecryptSecret(mc.Password); err == nil {
+				mc.Password = dec
+			}
+		}
+	}
+
+	recipients := make([]string, 0)
+	for _, r := range strings.Split(job.Target, ",") {
+		r = strings.TrimSpace(r)
+		if r != "" && !strings.ContainsAny(r, "\r\n") && strings.Contains(r, "@") {
+			recipients = append(recipients, r)
+		}
+	}
+	if len(recipients) == 0 {
+		return fmt.Errorf("at least one valid recipient email is required")
+	}
+
+	subject := strings.TrimSpace(job.Description)
+	if subject == "" {
+		subject = "Microbase Scheduled Notification: " + job.ID
+	}
+	body := job.Payload
+	var parsed struct {
+		Subject string `json:"subject"`
+		Body    string `json:"body"`
+	}
+	if strings.HasPrefix(strings.TrimSpace(job.Payload), "{") && json.Unmarshal([]byte(job.Payload), &parsed) == nil {
+		if strings.TrimSpace(parsed.Subject) != "" {
+			subject = strings.TrimSpace(parsed.Subject)
+		}
+		if parsed.Body != "" {
+			body = parsed.Body
+		}
+	}
+	subject = strings.NewReplacer("\r", " ", "\n", " ").Replace(subject)
+
+	if !mc.Enabled || strings.TrimSpace(mc.Host) == "" {
+		slog.Info("cron email logged (SMTP disabled)", "id", job.ID, "to", strings.Join(recipients, ","), "subject", subject)
+		return nil
+	}
+	if mc.Port <= 0 {
+		mc.Port = 587
+	}
+	from := strings.TrimSpace(mc.SenderAddress)
+	if from == "" {
+		from = mc.Username
+	}
+	senderName := strings.NewReplacer("\r", " ", "\n", " ").Replace(strings.TrimSpace(mc.SenderName))
+	fromHeader := from
+	if senderName != "" {
+		fromHeader = fmt.Sprintf("%s <%s>", senderName, from)
+	}
+	msg := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s\r\n",
+		fromHeader, strings.Join(recipients, ", "), subject, body)
+	var auth smtp.Auth
+	if mc.Username != "" {
+		auth = smtp.PlainAuth("", mc.Username, mc.Password, mc.Host)
+	}
+	return smtp.SendMail(fmt.Sprintf("%s:%d", mc.Host, mc.Port), auth, from, recipients, []byte(msg))
+}
+
 // CronSchedulerOption configures optional built-in system cron behaviors.
 type CronSchedulerOption func(*cronSchedulerConfig)
 
 type cronSchedulerConfig struct {
 	backupDir   string
 	databaseURL string
+	appCfg      *config.Config
 }
 
 // WithAutoBackup enables the built-in __mbAutoBackup__ scheduled job (0 2 * * *).
@@ -285,6 +411,13 @@ func WithAutoBackup(backupDir, databaseURL string) CronSchedulerOption {
 	return func(c *cronSchedulerConfig) {
 		c.backupDir = backupDir
 		c.databaseURL = databaseURL
+	}
+}
+
+// WithCronAppConfig passes runtime config (e.g. Config-First SMTP settings) into scheduled cron executions.
+func WithCronAppConfig(cfg *config.Config) CronSchedulerOption {
+	return func(c *cronSchedulerConfig) {
+		c.appCfg = cfg
 	}
 }
 
@@ -428,7 +561,7 @@ func runDueCrons(pool *pgxpool.Pool, now time.Time, cfgs ...cronSchedulerConfig)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	rows, err := pool.Query(ctx, `SELECT id, expression, kind, target, method, payload, description, enabled, max_backups FROM _crons WHERE enabled = TRUE`)
+	rows, err := pool.Query(ctx, `SELECT id, expression, kind, target, method, payload, headers, auth_token, description, enabled, max_backups FROM _crons WHERE enabled = TRUE`)
 	if err != nil {
 		return
 	}
@@ -437,7 +570,9 @@ func runDueCrons(pool *pgxpool.Pool, now time.Time, cfgs ...cronSchedulerConfig)
 	var due []CronJob
 	for rows.Next() {
 		var j CronJob
-		if err := rows.Scan(&j.ID, &j.Expression, &j.Kind, &j.Target, &j.Method, &j.Payload, &j.Description, &j.Enabled, &j.MaxBackups); err == nil {
+		var rawHeaders []byte
+		if err := rows.Scan(&j.ID, &j.Expression, &j.Kind, &j.Target, &j.Method, &j.Payload, &rawHeaders, &j.AuthToken, &j.Description, &j.Enabled, &j.MaxBackups); err == nil {
+			_ = json.Unmarshal(rawHeaders, &j.Headers)
 			if CronMatches(j.Expression, now) {
 				due = append(due, j)
 			}
@@ -478,7 +613,7 @@ func runDueCrons(pool *pgxpool.Pool, now time.Time, cfgs ...cronSchedulerConfig)
 					slog.Info("system cron executed", "id", j.ID, "result", msg)
 				}
 			default:
-				msg, err := ExecuteCustomCron(context.Background(), pool, j)
+				msg, err := ExecuteCustomCron(context.Background(), pool, j, cfg.appCfg)
 				if err != nil {
 					slog.Warn("cron job failed", "id", j.ID, "kind", j.Kind, "error", err)
 				} else {

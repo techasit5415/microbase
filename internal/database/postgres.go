@@ -234,6 +234,8 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 		);
 		CREATE INDEX IF NOT EXISTS idx_webhook_logs_wid ON _webhook_logs (webhook_id, created_at DESC);`,
 		`ALTER TABLE _crons ADD COLUMN IF NOT EXISTS max_backups INT NOT NULL DEFAULT 7;`,
+		`ALTER TABLE _crons ADD COLUMN IF NOT EXISTS headers JSONB NOT NULL DEFAULT '{}'::jsonb;`,
+		`ALTER TABLE _crons ADD COLUMN IF NOT EXISTS auth_token TEXT NOT NULL DEFAULT '';`,
 		`INSERT INTO _crons (id, expression, kind, target, method, payload, description, enabled, max_backups) VALUES
 			('__mbLogsPrune__', '0 3 * * *', 'system', '', '', '', 'Prune _logs older than 7 days', TRUE, 0),
 			('__mbAutoBackup__', '0 2 * * *', 'system', '', '', '', 'Create PostgreSQL SQL snapshot via pg_dump', TRUE, 7)

@@ -163,6 +163,76 @@ func (s *WebhookService) Create(ctx context.Context, in CreateWebhookInput) (*We
 	return &w, nil
 }
 
+// Update modifies an existing webhook. Blank auth_token / secret preserve existing encrypted values.
+func (s *WebhookService) Update(ctx context.Context, id int64, in CreateWebhookInput) (*Webhook, error) {
+	provider := strings.ToLower(strings.TrimSpace(in.Provider))
+	if provider == "" || provider == "webhook" {
+		provider = "generic"
+	}
+	if provider != "generic" && provider != "discord" && provider != "fcm" && provider != "slack" && provider != "telegram" {
+		return nil, fmt.Errorf("%w: provider must be generic, discord, slack, telegram, or fcm", ErrInvalidInput)
+	}
+	col := strings.TrimSpace(in.Collection)
+	event := strings.TrimSpace(in.Event)
+	targetURL := strings.TrimSpace(in.URL)
+	filterExpr := strings.TrimSpace(in.FilterExpr)
+	payloadTpl := strings.TrimSpace(in.PayloadTemplate)
+	maxRetries := in.MaxRetries
+	if maxRetries <= 0 {
+		maxRetries = 3
+	}
+	if maxRetries > 5 {
+		maxRetries = 5
+	}
+	if in.Headers == nil {
+		in.Headers = map[string]string{}
+	}
+	headersJSON, _ := json.Marshal(in.Headers)
+
+	if col == "" || event == "" || (!strings.HasPrefix(targetURL, "http://") && !strings.HasPrefix(targetURL, "https://")) {
+		return nil, fmt.Errorf("%w: collection, event, and valid http(s) url required", ErrInvalidInput)
+	}
+
+	var curTok, curSec string
+	if err := s.pool.QueryRow(ctx, `SELECT auth_token, secret FROM _webhooks WHERE id = $1`, id).Scan(&curTok, &curSec); err != nil {
+		return nil, ErrRecordNotFound
+	}
+	encToken := curTok
+	if strings.TrimSpace(in.AuthToken) != "" {
+		var err error
+		encToken, err = EncryptSecret(strings.TrimSpace(in.AuthToken))
+		if err != nil {
+			return nil, fmt.Errorf("encrypt webhook auth_token: %w", err)
+		}
+	}
+	encSecret := curSec
+	if strings.TrimSpace(in.Secret) != "" {
+		var err error
+		encSecret, err = EncryptSecret(strings.TrimSpace(in.Secret))
+		if err != nil {
+			return nil, fmt.Errorf("encrypt webhook secret: %w", err)
+		}
+	}
+
+	var w Webhook
+	var tok, sec string
+	var rawHeaders []byte
+	err := s.pool.QueryRow(ctx, `
+		UPDATE _webhooks
+		SET provider = $2, collection = $3, event = $4, url = $5, filter_expr = $6, payload_template = $7, auth_token = $8, secret = $9, headers = $10, max_retries = $11
+		WHERE id = $1
+		RETURNING id, provider, collection, event, url, filter_expr, payload_template, auth_token, secret, headers, max_retries, enabled, last_run_at, last_status, created_at`,
+		id, provider, col, event, targetURL, filterExpr, payloadTpl, encToken, encSecret, headersJSON, maxRetries,
+	).Scan(&w.ID, &w.Provider, &w.Collection, &w.Event, &w.URL, &w.FilterExpr, &w.PayloadTemplate, &tok, &sec, &rawHeaders, &w.MaxRetries, &w.Enabled, &w.LastRunAt, &w.LastStatus, &w.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	w.HasToken = tok != ""
+	w.HasSecret = sec != ""
+	_ = json.Unmarshal(rawHeaders, &w.Headers)
+	return &w, nil
+}
+
 func (s *WebhookService) Toggle(ctx context.Context, id int64, enabled bool) error {
 	tag, err := s.pool.Exec(ctx, `UPDATE _webhooks SET enabled = $2 WHERE id = $1`, id, enabled)
 	if err != nil {

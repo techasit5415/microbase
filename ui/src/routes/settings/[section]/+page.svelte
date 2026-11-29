@@ -12,15 +12,20 @@
 		HardDrive,
 		Home,
 		Mail,
+		Pencil,
 		Play,
 		Plus,
 		RefreshCw,
+		Save,
 		ShieldCheck,
+		Sparkles,
 		Terminal,
 		Trash2,
-		Upload
+		Upload,
+		X
 	} from '@lucide/svelte';
 	import { apiRequest } from '#lib/api/client.ts';
+	import type { Collection } from '#lib/api/types.ts';
 	import ApplicationCard from '#lib/components/settings/ApplicationCard.svelte';
 	import BackupsCard from '#lib/components/settings/BackupsCard.svelte';
 	import CronsCard from '#lib/components/settings/CronsCard.svelte';
@@ -28,6 +33,7 @@
 	import MailSettingsCard from '#lib/components/settings/MailSettingsCard.svelte';
 	import S3StorageCard from '#lib/components/settings/S3StorageCard.svelte';
 	import SystemUpdateCard from '#lib/components/settings/SystemUpdateCard.svelte';
+	import FilterAutocomplete from '#lib/components/ui/FilterAutocomplete.svelte';
 	import Select from '#lib/components/ui/Select.svelte';
 	import Switch from '#lib/components/ui/Switch.svelte';
 	import { confirmAction } from '#lib/stores/confirm.svelte.ts';
@@ -119,6 +125,9 @@
 	>([]);
 	let loadingHookLogs = $state(false);
 	let replayingLogId = $state<number | null>(null);
+	let collections = $state<Collection[]>([]);
+	let editingHookId = $state<number | null>(null);
+	let savingHook = $state(false);
 	let hookCol = $state('*');
 	let hookEvent = $state('create');
 	let hookUrl = $state('');
@@ -126,6 +135,37 @@
 	let importJson = $state('');
 	let exportedJson = $state('');
 	let importing = $state(false);
+
+	const webhookTemplatePresets: { label: string; provider?: WebhookRow['provider']; template: string }[] = [
+		{
+			label: 'Discord Alert',
+			provider: 'discord',
+			template: '{"username":"Microbase","content":"New **{{collection}}** (`{{event}}`) by `{{record.email}}` (id: `{{record.id}}`)"}'
+		},
+		{
+			label: 'Slack Message',
+			provider: 'slack',
+			template: '{"text":"*{{collection}}* (`{{event}}`) — {{record.email}} (id: `{{record.id}}`)"}'
+		},
+		{
+			label: 'Telegram Text',
+			provider: 'telegram',
+			template: 'New {{collection}} ({{event}}) by {{record.email}} — ID: {{record.id}}'
+		},
+		{
+			label: 'Simple JSON',
+			template: '{"event":"{{event}}","collection":"{{collection}}","id":"{{record.id}}","email":"{{record.email}}"}'
+		}
+	];
+
+	let hookCollectionOptions = $derived([
+		{ value: '*', label: '* (all collections)' },
+		...collections.map((c) => ({ value: c.name, label: `${c.name} (${c.type})` }))
+	]);
+
+	let selectedHookCollection = $derived(
+		hookCol === '*' ? null : (collections.find((c) => c.name === hookCol) ?? null)
+	);
 
 	const sectionMeta: Record<SectionKey, { title: string; group: string }> = {
 		application: { title: 'Application', group: 'System' },
@@ -175,6 +215,12 @@
 		} catch {
 			webhooks = [];
 		}
+		try {
+			const c = await apiRequest<{ items: Collection[] }>('/api/collections');
+			collections = c.items ?? [];
+		} catch {
+			collections = [];
+		}
 	}
 
 	onMount(loadAll);
@@ -196,6 +242,39 @@
 		}
 	}
 
+	function resetWebhookForm() {
+		editingHookId = null;
+		hookProvider = 'discord';
+		hookEvent = 'create';
+		hookCol = '*';
+		hookUrl = '';
+		hookFilterExpr = '';
+		hookPayloadTemplate = '';
+		hookAuthToken = '';
+		hookSecret = '';
+		hookHeadersJson = '';
+		hookMaxRetries = 3;
+	}
+
+	function startEditWebhook(w: WebhookRow) {
+		editingHookId = w.id;
+		hookProvider = w.provider || 'generic';
+		hookEvent = w.event || 'create';
+		hookCol = w.collection || '*';
+		hookUrl = w.url || '';
+		hookFilterExpr = w.filter_expr || '';
+		hookPayloadTemplate = w.payload_template || '';
+		hookAuthToken = '';
+		hookSecret = '';
+		hookHeadersJson = w.headers && Object.keys(w.headers).length > 0 ? JSON.stringify(w.headers) : '';
+		hookMaxRetries = w.max_retries ?? 3;
+	}
+
+	function applyWebhookPreset(preset: (typeof webhookTemplatePresets)[number]) {
+		if (preset.provider) hookProvider = preset.provider;
+		hookPayloadTemplate = preset.template;
+	}
+
 	async function addWebhook(e: SubmitEvent) {
 		e.preventDefault();
 		if (!hookUrl.trim()) return;
@@ -208,32 +287,33 @@
 				return;
 			}
 		}
+		savingHook = true;
 		try {
-			await apiRequest('/api/webhooks', {
-				method: 'POST',
-				body: JSON.stringify({
-					provider: hookProvider,
-					collection: hookCol.trim() || '*',
-					event: hookEvent,
-					url: hookUrl.trim(),
-					filter_expr: hookFilterExpr.trim(),
-					payload_template: hookPayloadTemplate.trim(),
-					auth_token: hookAuthToken.trim(),
-					secret: hookSecret.trim(),
-					headers,
-					max_retries: Number(hookMaxRetries) || 3
-				})
+			const body = JSON.stringify({
+				provider: hookProvider,
+				collection: hookCol.trim() || '*',
+				event: hookEvent,
+				url: hookUrl.trim(),
+				filter_expr: hookFilterExpr.trim(),
+				payload_template: hookPayloadTemplate.trim(),
+				auth_token: hookAuthToken.trim(),
+				secret: hookSecret.trim(),
+				headers,
+				max_retries: Number(hookMaxRetries) || 3
 			});
-			hookUrl = '';
-			hookFilterExpr = '';
-			hookPayloadTemplate = '';
-			hookAuthToken = '';
-			hookSecret = '';
-			hookHeadersJson = '';
-			toast.success('Notification hook added');
+			if (editingHookId !== null) {
+				await apiRequest(`/api/webhooks/${editingHookId}`, { method: 'PUT', body });
+				toast.success(`Updated webhook #${editingHookId}`);
+			} else {
+				await apiRequest('/api/webhooks', { method: 'POST', body });
+				toast.success('Notification hook added');
+			}
+			resetWebhookForm();
 			await loadAll();
 		} catch (err) {
 			toast.error(err);
+		} finally {
+			savingHook = false;
 		}
 	}
 
@@ -528,20 +608,27 @@
 						<CronsCard />
 					{:else if activeSection === 'webhooks'}
 						<div class="rounded-md border border-border bg-card p-5">
-							<h2 class="mb-1 text-sm font-semibold">Notification Hooks (Discord / Slack / Telegram / FCM / Webhook)</h2>
-							<p class="mb-4 text-xs text-muted-foreground">
-								Automatically send Discord Embeds, Slack/Telegram messages, Firebase FCM push notifications, or custom JSON webhooks on record events.
-							</p>
-							<form onsubmit={addWebhook} class="space-y-2.5">
+							<div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+								<div>
+									<h2 class="mb-1 text-sm font-semibold">Notification Hooks (Discord / Slack / Telegram / FCM / Webhook)</h2>
+									<p class="text-xs text-muted-foreground">
+										Automatically send Discord Embeds, Slack/Telegram messages, Firebase FCM push notifications, or custom JSON webhooks on record events.
+									</p>
+								</div>
+								{#if editingHookId !== null}
+									<span class="inline-flex items-center gap-1.5 rounded bg-amber-500/15 px-2.5 py-1 font-mono text-xs font-medium text-amber-700 dark:text-amber-400">
+										Editing Hook #{editingHookId}
+										<button type="button" onclick={resetWebhookForm} class="cursor-pointer hover:text-foreground" title="Cancel edit">
+											<X class="h-3.5 w-3.5" />
+										</button>
+									</span>
+								{/if}
+							</div>
+							<form onsubmit={addWebhook} class="space-y-3">
 								<div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
-									<Select bind:value={hookProvider} options={providerOptions} />
-									<Select bind:value={hookEvent} options={eventOptions} />
-									<input
-										type="text"
-										bind:value={hookCol}
-										placeholder="Collection (* for all)"
-										class="rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none focus:border-ring"
-									/>
+									<Select bind:value={hookProvider} options={providerOptions} class="w-full" />
+									<Select bind:value={hookEvent} options={eventOptions} class="w-full" />
+									<Select bind:value={hookCol} options={hookCollectionOptions} class="w-full" />
 								</div>
 								<div class="flex flex-col gap-2 sm:flex-row">
 									<input
@@ -555,30 +642,74 @@
 												: 'https://discord.com/api/webhooks/...'}
 										class="min-w-0 flex-1 rounded-md border border-input bg-background px-3 py-2 font-mono text-xs outline-none focus:border-ring"
 									/>
-									<button
-										type="submit"
-										class="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition hover:opacity-90"
-									>
-										<Plus class="h-3.5 w-3.5" /> Add Hook
-									</button>
+									<div class="flex items-center gap-2">
+										{#if editingHookId !== null}
+											<button
+												type="button"
+												onclick={resetWebhookForm}
+												class="inline-flex cursor-pointer items-center justify-center rounded-md border border-border bg-background px-3 py-2 text-xs font-medium text-foreground transition hover:bg-muted"
+											>
+												Cancel
+											</button>
+										{/if}
+										<button
+											type="submit"
+											disabled={savingHook}
+											class="inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md bg-foreground px-4 py-2 text-xs font-semibold text-background transition hover:opacity-90 disabled:opacity-50"
+										>
+											{#if editingHookId !== null}
+												<Save class="h-3.5 w-3.5" /> {savingHook ? 'Saving...' : 'Save Changes'}
+											{:else}
+												<Plus class="h-3.5 w-3.5" /> {savingHook ? 'Adding...' : 'Add Hook'}
+											{/if}
+										</button>
+									</div>
 								</div>
-								<input
-									type="text"
-									bind:value={hookFilterExpr}
-									placeholder='Filter Condition (optional, e.g. status = "approved" && priority != "low")'
-									class="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none focus:border-ring"
-								/>
-								<textarea
-									rows="2"
-									bind:value={hookPayloadTemplate}
-									placeholder={'Custom JSON Payload Template (optional, e.g. {"content": "New {{collection}}: {{record.id}}"})'}
-									class="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none focus:border-ring"
-								></textarea>
+								<div>
+									<div class="mb-1 flex items-center justify-between text-[11px] text-muted-foreground">
+										<span>Filter Condition (optional)</span>
+										{#if selectedHookCollection}
+											<span class="font-mono">Fields from <strong class="text-foreground">{selectedHookCollection.name}</strong></span>
+										{/if}
+									</div>
+									<div class="rounded-md border border-input bg-background px-3 py-1.5 focus-within:border-ring">
+										<FilterAutocomplete
+											bind:value={hookFilterExpr}
+											collection={selectedHookCollection}
+											allCollections={collections}
+											placeholder='e.g. status = "approved" && priority != "low"'
+											inputClass="text-xs font-mono"
+										/>
+									</div>
+								</div>
+								<div>
+									<div class="mb-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+										<span>Custom Payload Template (optional)</span>
+										<div class="flex flex-wrap items-center gap-1">
+											<Sparkles class="h-3 w-3 text-muted-foreground" />
+											{#each webhookTemplatePresets as preset (preset.label)}
+												<button
+													type="button"
+													onclick={() => applyWebhookPreset(preset)}
+													class="cursor-pointer rounded border border-border bg-muted/60 px-2 py-0.5 text-[11px] text-foreground transition hover:bg-accent"
+												>
+													{preset.label}
+												</button>
+											{/each}
+										</div>
+									</div>
+									<textarea
+										rows="2"
+										bind:value={hookPayloadTemplate}
+										placeholder={'Custom JSON or text template (e.g. New {{collection}} by {{record.email}})'}
+										class="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none focus:border-ring"
+									></textarea>
+								</div>
 								<div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
 									<input
 										type="password"
 										bind:value={hookSecret}
-										placeholder="Signing Secret (HMAC-SHA256, optional)"
+										placeholder={editingHookId !== null ? 'New HMAC Secret (leave blank to keep)' : 'Signing Secret (HMAC-SHA256, optional)'}
 										class="rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none focus:border-ring"
 									/>
 									<input
@@ -598,11 +729,15 @@
 										/>
 									</div>
 								</div>
-								{#if hookProvider === 'fcm'}
+								{#if hookProvider === 'fcm' || hookProvider === 'generic'}
 									<input
 										type="password"
 										bind:value={hookAuthToken}
-										placeholder="Bearer OAuth2 / Server Key for Firebase FCM"
+										placeholder={editingHookId !== null
+											? 'New Auth Token (leave blank to keep)'
+											: hookProvider === 'fcm'
+												? 'Bearer OAuth2 / Server Key for Firebase FCM'
+												: 'Optional Bearer Auth Token'}
 										class="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none focus:border-ring"
 									/>
 								{/if}
@@ -647,8 +782,16 @@
 														</div>
 													{/if}
 												</div>
-												<div class="flex items-center gap-2">
+												<div class="flex items-center gap-1.5">
 													<Switch checked={w.enabled} onChange={(v) => toggleWebhook(w, v)} />
+													<button
+														type="button"
+														onclick={() => startEditWebhook(w)}
+														class="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium transition hover:bg-muted"
+													>
+														<Pencil class="h-3 w-3" />
+														Edit
+													</button>
 													<button
 														type="button"
 														onclick={() => toggleWebhookLogs(w.id)}

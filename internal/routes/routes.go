@@ -69,7 +69,7 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 		if cfg != nil {
 			autoBackupDSN = cfg.DatabaseURL
 		}
-		services.StartCronScheduler(pool, services.WithAutoBackup("./backups", autoBackupDSN))
+		services.StartCronScheduler(pool, services.WithAutoBackup("./backups", autoBackupDSN), services.WithCronAppConfig(cfg))
 		hub := realtime.NewHub()
 		webhookService := services.NewWebhookService(pool)
 		colService := services.NewCollectionService(pool, cacheStore)
@@ -226,6 +226,7 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 		// Webhooks, Realtime SSE, File Storage, System Tables, Logs.
 		api.GET("/webhooks", webhookCtrl.List, adminOnly)
 		api.POST("/webhooks", webhookCtrl.Create, adminOnly)
+		api.PUT("/webhooks/:id", webhookCtrl.Update, adminOnly)
 		api.PATCH("/webhooks/:id", webhookCtrl.Toggle, adminOnly)
 		api.POST("/webhooks/:id/test", webhookCtrl.Test, adminOnly)
 		api.GET("/webhooks/:id/logs", webhookCtrl.ListLogs, adminOnly)

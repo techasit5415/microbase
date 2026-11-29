@@ -242,14 +242,18 @@ func (h *OpsController) DeleteBackup(c echo.Context) error {
 func (h *OpsController) ListCrons(c echo.Context) error {
 	items := make([]services.CronJob, 0)
 	rows, err := h.pool.Query(c.Request().Context(), `
-		SELECT id, expression, kind, target, method, payload, description, enabled, max_backups, last_run_at, last_status
+		SELECT id, expression, kind, target, method, payload, headers, auth_token, description, enabled, max_backups, last_run_at, last_status
 		FROM _crons
 		ORDER BY (CASE WHEN id LIKE '__mb%' THEN 0 ELSE 1 END) ASC, created_at DESC`)
 	if err == nil {
 		defer rows.Close()
 		for rows.Next() {
 			var j services.CronJob
-			if err := rows.Scan(&j.ID, &j.Expression, &j.Kind, &j.Target, &j.Method, &j.Payload, &j.Description, &j.Enabled, &j.MaxBackups, &j.LastRunAt, &j.LastStatus); err == nil {
+			var rawHeaders []byte
+			var tok string
+			if err := rows.Scan(&j.ID, &j.Expression, &j.Kind, &j.Target, &j.Method, &j.Payload, &rawHeaders, &tok, &j.Description, &j.Enabled, &j.MaxBackups, &j.LastRunAt, &j.LastStatus); err == nil {
+				_ = json.Unmarshal(rawHeaders, &j.Headers)
+				j.HasToken = tok != ""
 				j.IsSystem = strings.HasPrefix(j.ID, "__mb")
 				items = append(items, j)
 			}
@@ -258,7 +262,7 @@ func (h *OpsController) ListCrons(c echo.Context) error {
 	return response.OK(c, map[string]any{"items": items})
 }
 
-// CreateCron handles POST /api/crons (creates a custom HTTP or SQL cron job).
+// CreateCron handles POST /api/crons (creates a custom HTTP, SQL, or Email cron job).
 func (h *OpsController) CreateCron(c echo.Context) error {
 	var req services.CronJob
 	if err := c.Bind(&req); err != nil {
@@ -275,24 +279,34 @@ func (h *OpsController) CreateCron(c echo.Context) error {
 	if err := services.ValidateCronExpr(req.Expression); err != nil {
 		return response.Error(c, http.StatusBadRequest, "INVALID_CRON", err.Error())
 	}
-	if req.Kind != "http" && req.Kind != "sql" {
-		return response.Error(c, http.StatusBadRequest, "INVALID_KIND", "kind must be 'http' or 'sql'")
+	if req.Kind != "http" && req.Kind != "sql" && req.Kind != "email" {
+		return response.Error(c, http.StatusBadRequest, "INVALID_KIND", "kind must be 'http', 'sql', or 'email'")
 	}
 	if req.Target == "" {
-		return response.Error(c, http.StatusBadRequest, "INVALID_TARGET", "target URL or SQL query is required")
+		return response.Error(c, http.StatusBadRequest, "INVALID_TARGET", "target URL, SQL query, or recipient email is required")
 	}
 	if req.Kind == "http" && req.Method == "" {
 		req.Method = http.MethodPost
 	}
+	if req.Headers == nil {
+		req.Headers = map[string]string{}
+	}
+	headersJSON, _ := json.Marshal(req.Headers)
+	encToken, encErr := services.EncryptSecret(strings.TrimSpace(req.AuthToken))
+	if encErr != nil {
+		return response.Error(c, http.StatusInternalServerError, "INTERNAL_ERROR", "encrypt cron auth_token: "+encErr.Error())
+	}
 
 	_, err := h.pool.Exec(c.Request().Context(), `
-		INSERT INTO _crons (id, expression, kind, target, method, payload, description, enabled)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		req.ID, req.Expression, req.Kind, req.Target, req.Method, req.Payload, req.Description, req.Enabled,
+		INSERT INTO _crons (id, expression, kind, target, method, payload, headers, auth_token, description, enabled)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		req.ID, req.Expression, req.Kind, req.Target, req.Method, req.Payload, headersJSON, encToken, req.Description, req.Enabled,
 	)
 	if err != nil {
 		return response.Error(c, http.StatusConflict, "CRON_EXISTS", err.Error())
 	}
+	req.HasToken = strings.TrimSpace(req.AuthToken) != ""
+	req.AuthToken = ""
 	return response.Created(c, req)
 }
 
@@ -382,14 +396,16 @@ func (h *OpsController) RunCron(c echo.Context) error {
 		return response.OK(c, map[string]any{"id": id, "result": msg, "key": name, "size": size, "pruned": removed})
 	default:
 		var job services.CronJob
+		var rawHeaders []byte
 		err := h.pool.QueryRow(c.Request().Context(), `
-			SELECT id, expression, kind, target, method, payload, description, enabled
+			SELECT id, expression, kind, target, method, payload, headers, auth_token, description, enabled
 			FROM _crons WHERE id = $1`, id,
-		).Scan(&job.ID, &job.Expression, &job.Kind, &job.Target, &job.Method, &job.Payload, &job.Description, &job.Enabled)
+		).Scan(&job.ID, &job.Expression, &job.Kind, &job.Target, &job.Method, &job.Payload, &rawHeaders, &job.AuthToken, &job.Description, &job.Enabled)
 		if err != nil {
 			return response.Error(c, http.StatusNotFound, "CRON_NOT_FOUND", "cron job not found")
 		}
-		msg, runErr := services.ExecuteCustomCron(c.Request().Context(), h.pool, job)
+		_ = json.Unmarshal(rawHeaders, &job.Headers)
+		msg, runErr := services.ExecuteCustomCron(c.Request().Context(), h.pool, job, h.cfg)
 		if runErr != nil {
 			return response.Error(c, http.StatusBadGateway, "CRON_FAILED", msg)
 		}
