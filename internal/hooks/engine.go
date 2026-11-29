@@ -29,19 +29,22 @@ type hookHandler struct {
 }
 
 type customRoute struct {
-	method string
-	path   string
-	fn     goja.Callable
-	file   string
+	method           string
+	path             string
+	fn               goja.Callable
+	file             string
+	requireAuth      bool
+	requireSuperuser bool
 }
 
-// Engine manages embedded JavaScript hooks (mb_hooks/*.js) using Goja.
+// Engine manages embedded JavaScript hooks (mb_hooks/*.js or pb_hooks/*.js) using Goja.
 type Engine struct {
 	mu     sync.Mutex
 	vm     *goja.Runtime
 	pool   *pgxpool.Pool
 	hooks  map[string][]hookHandler // event -> handlers
 	routes []customRoute
+	crons  []pbCronJob
 	files  []string
 }
 
@@ -113,8 +116,8 @@ func (e *Engine) LoadScript(name, src string) error {
 	return nil
 }
 
-// RegisterRoutes mounts any custom routes declared via routerAdd(method, path, handler) onto Echo.
-func (e *Engine) RegisterRoutes(ec *echo.Echo) {
+// RegisterRoutes mounts any custom routes declared via routerAdd(method, path, handler, ...middlewares) onto Echo.
+func (e *Engine) RegisterRoutes(ec *echo.Echo, mws ...echo.MiddlewareFunc) {
 	e.mu.Lock()
 	routesCopy := append([]customRoute(nil), e.routes...)
 	e.mu.Unlock()
@@ -126,23 +129,53 @@ func (e *Engine) RegisterRoutes(ec *echo.Echo) {
 		}
 		switch strings.ToUpper(route.method) {
 		case http.MethodGet:
-			ec.GET(route.path, handler)
+			ec.GET(route.path, handler, mws...)
 		case http.MethodPost:
-			ec.POST(route.path, handler)
+			ec.POST(route.path, handler, mws...)
 		case http.MethodPut:
-			ec.PUT(route.path, handler)
+			ec.PUT(route.path, handler, mws...)
 		case http.MethodPatch:
-			ec.PATCH(route.path, handler)
+			ec.PATCH(route.path, handler, mws...)
 		case http.MethodDelete:
-			ec.DELETE(route.path, handler)
+			ec.DELETE(route.path, handler, mws...)
 		default:
-			ec.Any(route.path, handler)
+			ec.Any(route.path, handler, mws...)
 		}
 		slog.Info("js hook route mounted", "method", route.method, "path", route.path, "file", route.file)
 	}
 }
 
 func (e *Engine) invokeRoute(route customRoute, c echo.Context) error {
+	if route.requireAuth || route.requireSuperuser {
+		rawClaims := c.Get("auth_claims")
+		if rawClaims == nil {
+			return c.JSON(http.StatusUnauthorized, map[string]any{
+				"status":  http.StatusUnauthorized,
+				"code":    "UNAUTHORIZED",
+				"message": "The request requires valid record authorization token.",
+				"data":    map[string]any{},
+			})
+		}
+		if route.requireSuperuser {
+			var cm map[string]any
+			if b, err := json.Marshal(rawClaims); err == nil {
+				_ = json.Unmarshal(b, &cm)
+			}
+			isSuper, _ := cm["is_superuser"].(bool)
+			if !isSuper {
+				isSuper, _ = cm["IsSuperuser"].(bool)
+			}
+			if !isSuper {
+				return c.JSON(http.StatusForbidden, map[string]any{
+					"status":  http.StatusForbidden,
+					"code":    "FORBIDDEN",
+					"message": "Only superusers can perform this action.",
+					"data":    map[string]any{},
+				})
+			}
+		}
+	}
+
 	var bodyMap map[string]any
 	if c.Request().Body != nil {
 		raw, _ := io.ReadAll(io.LimitReader(c.Request().Body, 2<<20))
@@ -161,6 +194,11 @@ func (e *Engine) invokeRoute(route customRoute, c echo.Context) error {
 	defer e.vm.ClearInterrupt()
 
 	statusCode := http.StatusOK
+	responded := false
+	var responseJSON any
+	var responseText string
+	isTextResponse := false
+
 	ctxObj := e.vm.NewObject()
 	_ = ctxObj.Set("method", c.Request().Method)
 	_ = ctxObj.Set("path", c.Request().URL.Path)
@@ -170,10 +208,85 @@ func (e *Engine) invokeRoute(route customRoute, c echo.Context) error {
 	_ = ctxObj.Set("header", func(name string) string { return c.Request().Header.Get(name) })
 	_ = ctxObj.Set("status", func(code int) { statusCode = code })
 
+	// PocketBase v0.23+ route event compatibility: e.bindBody, e.json, e.string, e.auth, e.app, e.next
+	_ = ctxObj.Set("bindBody", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) < 1 || bodyMap == nil {
+			return goja.Undefined()
+		}
+		target := call.Arguments[0].ToObject(e.vm)
+		if target == nil {
+			return goja.Undefined()
+		}
+		for k, v := range bodyMap {
+			_ = target.Set(k, v)
+		}
+		return goja.Undefined()
+	})
+	_ = ctxObj.Set("json", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) >= 1 {
+			statusCode = int(call.Arguments[0].ToInteger())
+		}
+		if len(call.Arguments) >= 2 && call.Arguments[1] != nil && !goja.IsUndefined(call.Arguments[1]) {
+			responseJSON = call.Arguments[1].Export()
+		}
+		responded = true
+		isTextResponse = false
+		return goja.Undefined()
+	})
+	_ = ctxObj.Set("string", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) >= 1 {
+			statusCode = int(call.Arguments[0].ToInteger())
+		}
+		if len(call.Arguments) >= 2 && call.Arguments[1] != nil {
+			responseText = call.Arguments[1].String()
+		}
+		responded = true
+		isTextResponse = true
+		return goja.Undefined()
+	})
+	_ = ctxObj.Set("auth", e.extractPBAuthObject(c))
+	_ = ctxObj.Set("app", e.newPBAppObject())
+	_ = ctxObj.Set("next", func() any { return nil })
+
 	val, err := route.fn(goja.Undefined(), ctxObj)
 	if err != nil {
+		if ex, ok := err.(*goja.Exception); ok {
+			if exported, ok := ex.Value().Export().(map[string]any); ok {
+				if st, ok := exported["status"]; ok {
+					var code int
+					switch sv := st.(type) {
+					case int64:
+						code = int(sv)
+					case float64:
+						code = int(sv)
+					case int:
+						code = sv
+					}
+					if code >= 400 && code < 600 {
+						msg := fmt.Sprint(exported["message"])
+						return c.JSON(code, map[string]any{
+							"status":  code,
+							"code":    strings.ToUpper(strings.ReplaceAll(http.StatusText(code), " ", "_")),
+							"message": msg,
+							"data":    map[string]any{},
+						})
+					}
+				}
+			}
+		}
 		slog.Error("js route error", "path", route.path, "file", route.file, "error", err)
-		return c.JSON(http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		return c.JSON(http.StatusInternalServerError, map[string]any{
+			"status":  http.StatusInternalServerError,
+			"code":    "INTERNAL_ERROR",
+			"message": err.Error(),
+			"data":    map[string]any{},
+		})
+	}
+	if responded {
+		if isTextResponse {
+			return c.String(statusCode, responseText)
+		}
+		return c.JSON(statusCode, responseJSON)
 	}
 	if val == nil || goja.IsUndefined(val) || goja.IsNull(val) {
 		return c.NoContent(statusCode)
@@ -196,19 +309,24 @@ func (e *Engine) RunBefore(event, collection string, payload map[string]any) err
 		timer := time.AfterFunc(hookTimeout, func() {
 			e.vm.Interrupt("hook execution timed out")
 		})
-		evVal := e.vm.ToValue(payload)
-		_, err := h.fn(goja.Undefined(), evVal)
+		evObj := e.buildLifecycleEvent(collection, payload)
+		_, err := h.fn(goja.Undefined(), evObj)
 		timer.Stop()
 		e.vm.ClearInterrupt()
 		if err != nil {
 			if ex, ok := err.(*goja.Exception); ok {
+				if exported, ok := ex.Value().Export().(map[string]any); ok {
+					if msg, ok := exported["message"]; ok {
+						return fmt.Errorf("%v", msg)
+					}
+				}
 				return fmt.Errorf("%s", strings.TrimPrefix(ex.Value().String(), "Error: "))
 			}
 			return err
 		}
 		// Copy back any mutated fields in payload["data"]
-		if exported, ok := evVal.Export().(map[string]any); ok {
-			if newData, ok := exported["data"].(map[string]any); ok {
+		if dataVal := evObj.Get("data"); dataVal != nil && !goja.IsUndefined(dataVal) {
+			if newData, ok := dataVal.Export().(map[string]any); ok {
 				if origData, ok := payload["data"].(map[string]any); ok {
 					for k, v := range newData {
 						origData[k] = v
@@ -234,13 +352,31 @@ func (e *Engine) RunAfter(event, collection string, payload map[string]any) {
 		timer := time.AfterFunc(hookTimeout, func() {
 			e.vm.Interrupt("after-hook timed out")
 		})
-		_, err := h.fn(goja.Undefined(), e.vm.ToValue(payload))
+		evObj := e.buildLifecycleEvent(collection, payload)
+		_, err := h.fn(goja.Undefined(), evObj)
 		timer.Stop()
 		e.vm.ClearInterrupt()
 		if err != nil {
 			slog.Warn("js after-hook error", "event", event, "collection", collection, "file", h.file, "error", err)
 		}
 	}
+}
+
+func (e *Engine) buildLifecycleEvent(collection string, payload map[string]any) *goja.Object {
+	evObj := e.vm.NewObject()
+	for k, v := range payload {
+		_ = evObj.Set(k, v)
+	}
+	_ = evObj.Set("app", e.newPBAppObject())
+	_ = evObj.Set("next", func() any { return nil })
+	if rec, ok := payload["record"].(map[string]any); ok {
+		orig, _ := payload["original"].(map[string]any)
+		_ = evObj.Set("record", e.wrapPBRecord(collection, rec, orig))
+	} else if data, ok := payload["data"].(map[string]any); ok {
+		orig, _ := payload["original"].(map[string]any)
+		_ = evObj.Set("record", e.wrapPBRecord(collection, data, orig))
+	}
+	return evObj
 }
 
 func (e *Engine) matchingHandlers(event, collection string) []hookHandler {
@@ -293,7 +429,7 @@ func (e *Engine) registerGlobals() {
 
 	_ = e.vm.Set("routerAdd", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) < 3 {
-			panic(e.vm.NewTypeError("routerAdd requires (method, path, handler)"))
+			panic(e.vm.NewTypeError("routerAdd requires (method, path, handler, ...middlewares)"))
 		}
 		method := strings.ToUpper(call.Arguments[0].String())
 		path := call.Arguments[1].String()
@@ -305,7 +441,21 @@ func (e *Engine) registerGlobals() {
 		if fv := e.vm.Get("__currentHookFile"); fv != nil {
 			curFile = fv.String()
 		}
-		e.routes = append(e.routes, customRoute{method: method, path: path, fn: fn, file: curFile})
+		cr := customRoute{method: method, path: path, fn: fn, file: curFile}
+		for _, mwArg := range call.Arguments[3:] {
+			if mwObj := mwArg.ToObject(e.vm); mwObj != nil {
+				if kind := mwObj.Get("__pbMiddleware"); kind != nil && !goja.IsUndefined(kind) {
+					switch kind.String() {
+					case "requireAuth":
+						cr.requireAuth = true
+					case "requireSuperuserAuth":
+						cr.requireAuth = true
+						cr.requireSuperuser = true
+					}
+				}
+			}
+		}
+		e.routes = append(e.routes, cr)
 		return goja.Undefined()
 	})
 
@@ -433,4 +583,7 @@ func (e *Engine) registerGlobals() {
 		return e.vm.ToValue(tag.RowsAffected())
 	})
 	_ = e.vm.Set("$db", dbObj)
+
+	// Register PocketBase v0.23+ compatibility globals ($apis, DynamicModel, Record, errors, cronAdd, PB hook aliases).
+	e.registerPocketBaseCompat()
 }

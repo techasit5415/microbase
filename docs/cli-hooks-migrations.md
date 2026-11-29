@@ -84,10 +84,16 @@ routerAdd("GET", "/api/custom/stats", (c) => {
 
 ### Available Globals
 - **Lifecycle Hooks**: `onRecordBeforeCreate`, `onRecordAfterCreate`, `onRecordBeforeUpdate`, `onRecordAfterUpdate`, `onRecordBeforeDelete`, `onRecordAfterDelete` (pass `"*"` or omit collection name to match all collections).
-- **Custom Routes**: `routerAdd(method, path, (c) => ...)` with `c.param()`, `c.query()`, `c.header()`, `c.body`, `c.status(code)`.
+- **Custom Routes**: `routerAdd(method, path, (c) => ..., ...middlewares)` with `c.param()`, `c.query()`, `c.header()`, `c.body`, `c.status(code)`.
 - **Database**: `$db.query(sql, ...args)` and `$db.exec(sql, ...args)`.
 - **Outbound HTTP**: `$http.send({ url, method, headers, body })`.
 - **Logging**: `console.log()`, `console.warn()`, `console.error()`.
+
+### PocketBase v0.23+ Compatibility (`v0.13.0+`)
+- **Auto-Discovery**: Automatically falls back to `./pb_hooks` (when `./mb_hooks` does not exist) and `./pb_migrations` (when `./mb_migrations` does not exist), loading all `*.js` including `*.pb.js`.
+- **Route & Auth Compat**: `routerAdd(method, path, handler, $apis.requireAuth("users"))` / `$apis.requireSuperuserAuth()`, `e.bindBody(model)`, `e.json(status, data)`, `e.string(status, text)`, `e.auth`, `new DynamicModel({...})`, `new Record(col, data)`, and HTTP error constructors (`BadRequestError`, `UnauthorizedError`, `ForbiddenError`, `NotFoundError`).
+- **App & Record Helpers**: `e.app.findCollectionByNameOrId`, `e.app.findFirstRecordByFilter`, `e.app.findRecordsByFilter`, `e.app.save`, `e.app.delete`, `e.record.get(...)`, `e.record.original()`.
+- **Hook & Auth Aliases**: `onRecordAfterUpdateSuccess((e) => {}, "col1", "col2")` (and Create/Delete variants), `cronAdd(id, expr, fn)`, plus `/api/collections/_superusers/auth-with-password` and `/api/admins/auth-with-password`.
 
 ---
 

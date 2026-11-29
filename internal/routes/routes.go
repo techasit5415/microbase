@@ -74,6 +74,7 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 		webhookService := services.NewWebhookService(pool)
 		colService := services.NewCollectionService(pool, cacheStore)
 		recService := services.NewRecordService(pool, colService, hub, webhookService)
+		authService := services.NewAuthService(pool, cfg.JWTSecret)
 		hooksDir := "./mb_hooks"
 		if cfg != nil && cfg.HooksDir != "" {
 			hooksDir = cfg.HooksDir
@@ -83,9 +84,8 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 			slog.Error("failed to load js hooks", "dir", hooksDir, "error", err)
 		} else {
 			recService.SetHooks(hookEngine)
-			hookEngine.RegisterRoutes(e)
+			hookEngine.RegisterRoutes(e, middlewares.OptionalAuth(authService))
 		}
-		authService := services.NewAuthService(pool, cfg.JWTSecret)
 		superService := services.NewSuperuserService(pool, authService, cacheStore)
 		oauthService := services.NewOAuthService(pool, cacheStore, authService)
 		oauthService.SetConfig(cfg)
@@ -211,6 +211,8 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 		api.GET("/superusers/status", superCtrl.Status)
 		api.POST("/superusers/setup", superCtrl.Setup)
 		api.POST("/superusers/login", superCtrl.Login)
+		api.POST("/collections/_superusers/auth-with-password", superCtrl.Login)
+		api.POST("/admins/auth-with-password", superCtrl.Login)
 		api.POST("/superusers/logout", superCtrl.Logout)
 		api.POST("/superusers", superCtrl.Create, adminOnly)
 		api.PATCH("/superusers/:id", superCtrl.Update, adminOnly)

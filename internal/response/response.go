@@ -3,8 +3,10 @@ package response
 import "github.com/labstack/echo/v4"
 
 type ErrorBody struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Status  int            `json:"status"`
+	Code    string         `json:"code"`
+	Message string         `json:"message"`
+	Data    map[string]any `json:"data"`
 }
 
 func OK(c echo.Context, data any) error {
@@ -17,7 +19,9 @@ func Created(c echo.Context, data any) error {
 
 func Error(c echo.Context, status int, code, message string) error {
 	return c.JSON(status, ErrorBody{
+		Status:  status,
 		Code:    code,
 		Message: message,
+		Data:    map[string]any{},
 	})
 }

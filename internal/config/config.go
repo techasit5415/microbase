@@ -259,6 +259,23 @@ func LoadFrom(configFile string) *Config {
 	redisURL := getEnv("REDIS_URL", "")
 	dbManaged := resolved != ""
 
+	hooksDir := getEnv("HOOKS_DIR", "./mb_hooks")
+	if os.Getenv("HOOKS_DIR") == "" {
+		if _, err := os.Stat(hooksDir); os.IsNotExist(err) {
+			if info, pbErr := os.Stat("./pb_hooks"); pbErr == nil && info.IsDir() {
+				hooksDir = "./pb_hooks"
+			}
+		}
+	}
+	migrationsDir := getEnv("MIGRATIONS_DIR", "./mb_migrations")
+	if os.Getenv("MIGRATIONS_DIR") == "" {
+		if _, err := os.Stat(migrationsDir); os.IsNotExist(err) {
+			if info, pbErr := os.Stat("./pb_migrations"); pbErr == nil && info.IsDir() {
+				migrationsDir = "./pb_migrations"
+			}
+		}
+	}
+
 	return &Config{
 		Host:                 getEnv("HOST", "0.0.0.0"),
 		Port:                 getEnv("PORT", "3000"),
@@ -267,8 +284,8 @@ func LoadFrom(configFile string) *Config {
 		JWTSecret:            getEnv("JWT_SECRET", ""),
 		EncryptionKey:        getEnv("ENCRYPTION_KEY", ""),
 		DataDir:              getEnv("DATA_DIR", "./storage"),
-		HooksDir:             getEnv("HOOKS_DIR", "./mb_hooks"),
-		MigrationsDir:        getEnv("MIGRATIONS_DIR", "./mb_migrations"),
+		HooksDir:             hooksDir,
+		MigrationsDir:        migrationsDir,
 		Origins:              getEnv("CORS_ORIGINS", ""),
 		Dev:                  parseBoolEnv("DEV"),
 		DisableAdminUI:       parseBoolEnv("DISABLE_ADMIN_UI"),
