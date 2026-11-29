@@ -240,33 +240,17 @@ func (h *OpsController) DeleteBackup(c echo.Context) error {
 
 // ListCrons handles GET /api/crons.
 func (h *OpsController) ListCrons(c echo.Context) error {
-	items := []services.CronJob{
-		{
-			ID:          "__mbLogsPrune__",
-			Expression:  "0 3 * * *",
-			Kind:        "system",
-			Description: "Prune _logs older than 7 days (keep latest 5,000 rows)",
-			Enabled:     true,
-			IsSystem:    true,
-		},
-		{
-			ID:          "__mbAutoBackup__",
-			Expression:  "0 2 * * *",
-			Kind:        "system",
-			Description: "Create PostgreSQL SQL snapshot via pg_dump",
-			Enabled:     true,
-			IsSystem:    true,
-		},
-	}
-
+	items := make([]services.CronJob, 0)
 	rows, err := h.pool.Query(c.Request().Context(), `
-		SELECT id, expression, kind, target, method, payload, description, enabled, last_run_at, last_status
-		FROM _crons ORDER BY created_at DESC`)
+		SELECT id, expression, kind, target, method, payload, description, enabled, max_backups, last_run_at, last_status
+		FROM _crons
+		ORDER BY (CASE WHEN id LIKE '__mb%' THEN 0 ELSE 1 END) ASC, created_at DESC`)
 	if err == nil {
 		defer rows.Close()
 		for rows.Next() {
 			var j services.CronJob
-			if err := rows.Scan(&j.ID, &j.Expression, &j.Kind, &j.Target, &j.Method, &j.Payload, &j.Description, &j.Enabled, &j.LastRunAt, &j.LastStatus); err == nil {
+			if err := rows.Scan(&j.ID, &j.Expression, &j.Kind, &j.Target, &j.Method, &j.Payload, &j.Description, &j.Enabled, &j.MaxBackups, &j.LastRunAt, &j.LastStatus); err == nil {
+				j.IsSystem = strings.HasPrefix(j.ID, "__mb")
 				items = append(items, j)
 			}
 		}
@@ -312,13 +296,14 @@ func (h *OpsController) CreateCron(c echo.Context) error {
 	return response.Created(c, req)
 }
 
-// UpdateCron handles PATCH /api/crons/:id (toggle enabled or update schedule/target).
+// UpdateCron handles PATCH /api/crons/:id (toggle enabled or update schedule/target/max_backups for system or custom crons).
 func (h *OpsController) UpdateCron(c echo.Context) error {
 	id := c.Param("id")
 	var req struct {
 		Enabled    *bool   `json:"enabled"`
 		Expression *string `json:"expression"`
 		Target     *string `json:"target"`
+		MaxBackups *int    `json:"max_backups"`
 	}
 	if err := c.Bind(&req); err != nil {
 		return response.Error(c, http.StatusBadRequest, "INVALID_JSON", "invalid payload")
@@ -334,6 +319,16 @@ func (h *OpsController) UpdateCron(c echo.Context) error {
 	}
 	if req.Enabled != nil {
 		_, _ = h.pool.Exec(c.Request().Context(), `UPDATE _crons SET enabled = $2 WHERE id = $1`, id, *req.Enabled)
+	}
+	if req.MaxBackups != nil {
+		mb := *req.MaxBackups
+		if mb < 0 {
+			mb = 0
+		}
+		if mb > 365 {
+			mb = 365
+		}
+		_, _ = h.pool.Exec(c.Request().Context(), `UPDATE _crons SET max_backups = $2 WHERE id = $1`, id, mb)
 	}
 	return response.OK(c, map[string]any{"updated": id})
 }
@@ -359,13 +354,32 @@ func (h *OpsController) RunCron(c echo.Context) error {
 	id := c.Param("id")
 	switch id {
 	case "__mbLogsPrune__":
+		start := time.Now()
 		pruned, err := services.RunLogsPrune(c.Request().Context(), h.pool)
 		if err != nil {
+			services.RecordCronRun(h.pool, id, "error: "+err.Error(), time.Since(start).Milliseconds(), false)
 			return response.Error(c, http.StatusInternalServerError, "CRON_FAILED", err.Error())
 		}
-		return response.OK(c, map[string]any{"id": id, "result": fmt.Sprintf("pruned %d rows", pruned)})
+		msg := fmt.Sprintf("pruned %d rows", pruned)
+		services.RecordCronRun(h.pool, id, "ok ("+msg+")", time.Since(start).Milliseconds(), true)
+		return response.OK(c, map[string]any{"id": id, "result": msg})
 	case "__mbAutoBackup__":
-		return h.CreateBackup(c)
+		start := time.Now()
+		if h.databaseURL == "" {
+			services.RecordCronRun(h.pool, id, "error: DATABASE_URL is not configured", time.Since(start).Milliseconds(), false)
+			return response.Error(c, http.StatusBadRequest, "NO_DATABASE", "DATABASE_URL is not configured")
+		}
+		name, size, err := services.CreateSQLBackup(c.Request().Context(), h.databaseURL, h.backupDir)
+		if err != nil {
+			services.RecordCronRun(h.pool, id, "error: "+err.Error(), time.Since(start).Milliseconds(), false)
+			return response.Error(c, http.StatusInternalServerError, "BACKUP_FAILED", err.Error())
+		}
+		var maxBackups int
+		_ = h.pool.QueryRow(c.Request().Context(), `SELECT max_backups FROM _crons WHERE id = '__mbAutoBackup__'`).Scan(&maxBackups)
+		removed := services.PruneOldBackups(h.backupDir, maxBackups)
+		msg := fmt.Sprintf("%s (%d bytes, pruned %d old)", name, size, removed)
+		services.RecordCronRun(h.pool, id, "ok ("+msg+")", time.Since(start).Milliseconds(), true)
+		return response.OK(c, map[string]any{"id": id, "result": msg, "key": name, "size": size, "pruned": removed})
 	default:
 		var job services.CronJob
 		err := h.pool.QueryRow(c.Request().Context(), `
@@ -381,6 +395,16 @@ func (h *OpsController) RunCron(c echo.Context) error {
 		}
 		return response.OK(c, map[string]any{"id": id, "result": msg})
 	}
+}
+
+// ListCronLogs handles GET /api/crons/:id/logs.
+func (h *OpsController) ListCronLogs(c echo.Context) error {
+	id := c.Param("id")
+	items, err := services.ListCronLogs(c.Request().Context(), h.pool, id, 50)
+	if err != nil {
+		return response.Error(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+	}
+	return response.OK(c, map[string]any{"items": items})
 }
 
 // UploadBackup handles POST /api/backups/upload (multipart field "file").

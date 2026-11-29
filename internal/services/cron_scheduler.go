@@ -31,8 +31,19 @@ type CronJob struct {
 	Description string     `json:"description"`
 	Enabled     bool       `json:"enabled"`
 	IsSystem    bool       `json:"is_system"`
+	MaxBackups  int        `json:"max_backups,omitempty"`
 	LastRunAt   *time.Time `json:"last_run_at,omitempty"`
 	LastStatus  string     `json:"last_status,omitempty"`
+}
+
+// CronRunLog stores one execution history record for a cron job.
+type CronRunLog struct {
+	ID         int64     `json:"id"`
+	CronID     string    `json:"cron_id"`
+	Status     string    `json:"status"`
+	DurationMs int64     `json:"duration_ms"`
+	Success    bool      `json:"success"`
+	CreatedAt  time.Time `json:"created_at"`
 }
 
 // ValidateCronExpr validates a standard 5-field cron expression (min hour dom month dow).
@@ -127,8 +138,83 @@ func matchCronField(field string, val, minVal, maxVal int) (bool, error) {
 	return matched, nil
 }
 
-// ExecuteCustomCron runs a custom HTTP or SQL cron job and persists last_run_at & last_status.
+// RecordCronRun persists last_run_at/last_status on _crons and appends a row to _cron_logs (keeping latest 50 per job).
+func RecordCronRun(pool *pgxpool.Pool, cronID, status string, durationMs int64, success bool) {
+	if pool == nil {
+		return
+	}
+	if len(status) > 250 {
+		status = status[:250]
+	}
+	ctx := context.Background()
+	_, _ = pool.Exec(ctx, `UPDATE _crons SET last_run_at = NOW(), last_status = $2 WHERE id = $1`, cronID, status)
+	_, _ = pool.Exec(ctx, `INSERT INTO _cron_logs (cron_id, status, duration_ms, success) VALUES ($1, $2, $3, $4)`, cronID, status, durationMs, success)
+	_, _ = pool.Exec(ctx, `
+		DELETE FROM _cron_logs WHERE cron_id = $1 AND id NOT IN (
+			SELECT id FROM _cron_logs WHERE cron_id = $1 ORDER BY created_at DESC, id DESC LIMIT 50
+		)`, cronID)
+}
+
+// ListCronLogs returns the latest execution history entries for a cron job.
+func ListCronLogs(ctx context.Context, pool *pgxpool.Pool, cronID string, limit int) ([]CronRunLog, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := pool.Query(ctx, `
+		SELECT id, cron_id, status, duration_ms, success, created_at
+		FROM _cron_logs WHERE cron_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`,
+		cronID, limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]CronRunLog, 0)
+	for rows.Next() {
+		var l CronRunLog
+		if err := rows.Scan(&l.ID, &l.CronID, &l.Status, &l.DurationMs, &l.Success, &l.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, l)
+	}
+	return items, rows.Err()
+}
+
+// PruneOldBackups deletes older microbase_*.sql snapshots beyond maxKeep (newest kept).
+func PruneOldBackups(backupDir string, maxKeep int) int {
+	if maxKeep <= 0 || backupDir == "" {
+		return 0
+	}
+	entries, err := os.ReadDir(backupDir)
+	if err != nil {
+		return 0
+	}
+	var files []string
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if strings.HasPrefix(name, "microbase_") && strings.HasSuffix(strings.ToLower(name), ".sql") {
+			files = append(files, name)
+		}
+	}
+	if len(files) <= maxKeep {
+		return 0
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(files)))
+	removed := 0
+	for _, name := range files[maxKeep:] {
+		if os.Remove(filepath.Join(backupDir, name)) == nil {
+			removed++
+		}
+	}
+	return removed
+}
+
+// ExecuteCustomCron runs a custom HTTP or SQL cron job and persists last_run_at, last_status & _cron_logs.
 func ExecuteCustomCron(ctx context.Context, pool *pgxpool.Pool, job CronJob) (string, error) {
+	start := time.Now()
 	runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
@@ -182,13 +268,7 @@ func ExecuteCustomCron(ctx context.Context, pool *pgxpool.Pool, job CronJob) (st
 		statusMsg = "error: " + runErr.Error()
 	}
 
-	if len(statusMsg) > 250 {
-		statusMsg = statusMsg[:250]
-	}
-	_, _ = pool.Exec(context.Background(),
-		`UPDATE _crons SET last_run_at = NOW(), last_status = $2 WHERE id = $1`,
-		job.ID, statusMsg,
-	)
+	RecordCronRun(pool, job.ID, statusMsg, time.Since(start).Milliseconds(), runErr == nil)
 	return statusMsg, runErr
 }
 
@@ -345,35 +425,10 @@ func runDueCrons(pool *pgxpool.Pool, now time.Time, cfgs ...cronSchedulerConfig)
 	if len(cfgs) > 0 {
 		cfg = cfgs[0]
 	}
-	// Built-in system crons matching ListCrons schedules.
-	if CronMatches("0 3 * * *", now) {
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			pruned, err := RunLogsPrune(ctx, pool)
-			if err != nil {
-				slog.Warn("system cron failed", "id", "__mbLogsPrune__", "error", err)
-			} else {
-				slog.Info("system cron executed", "id", "__mbLogsPrune__", "pruned_rows", pruned)
-			}
-		}()
-	}
-	if cfg.databaseURL != "" && cfg.backupDir != "" && CronMatches("0 2 * * *", now) {
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-			defer cancel()
-			name, size, err := CreateSQLBackup(ctx, cfg.databaseURL, cfg.backupDir)
-			if err != nil {
-				slog.Warn("system cron failed", "id", "__mbAutoBackup__", "error", err)
-			} else {
-				slog.Info("system cron executed", "id", "__mbAutoBackup__", "file", name, "size", size)
-			}
-		}()
-	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	rows, err := pool.Query(ctx, `SELECT id, expression, kind, target, method, payload, description, enabled FROM _crons WHERE enabled = TRUE`)
+	rows, err := pool.Query(ctx, `SELECT id, expression, kind, target, method, payload, description, enabled, max_backups FROM _crons WHERE enabled = TRUE`)
 	if err != nil {
 		return
 	}
@@ -382,7 +437,7 @@ func runDueCrons(pool *pgxpool.Pool, now time.Time, cfgs ...cronSchedulerConfig)
 	var due []CronJob
 	for rows.Next() {
 		var j CronJob
-		if err := rows.Scan(&j.ID, &j.Expression, &j.Kind, &j.Target, &j.Method, &j.Payload, &j.Description, &j.Enabled); err == nil {
+		if err := rows.Scan(&j.ID, &j.Expression, &j.Kind, &j.Target, &j.Method, &j.Payload, &j.Description, &j.Enabled, &j.MaxBackups); err == nil {
 			if CronMatches(j.Expression, now) {
 				due = append(due, j)
 			}
@@ -391,11 +446,44 @@ func runDueCrons(pool *pgxpool.Pool, now time.Time, cfgs ...cronSchedulerConfig)
 
 	for _, job := range due {
 		go func(j CronJob) {
-			msg, err := ExecuteCustomCron(context.Background(), pool, j)
-			if err != nil {
-				slog.Warn("cron job failed", "id", j.ID, "kind", j.Kind, "error", err)
-			} else {
-				slog.Info("cron job executed", "id", j.ID, "kind", j.Kind, "result", msg)
+			switch j.ID {
+			case "__mbLogsPrune__":
+				start := time.Now()
+				runCtx, runCancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer runCancel()
+				pruned, err := RunLogsPrune(runCtx, pool)
+				if err != nil {
+					RecordCronRun(pool, j.ID, "error: "+err.Error(), time.Since(start).Milliseconds(), false)
+					slog.Warn("system cron failed", "id", j.ID, "error", err)
+				} else {
+					msg := fmt.Sprintf("ok (pruned %d rows)", pruned)
+					RecordCronRun(pool, j.ID, msg, time.Since(start).Milliseconds(), true)
+					slog.Info("system cron executed", "id", j.ID, "result", msg)
+				}
+			case "__mbAutoBackup__":
+				if cfg.databaseURL == "" || cfg.backupDir == "" {
+					return
+				}
+				start := time.Now()
+				runCtx, runCancel := context.WithTimeout(context.Background(), 5*time.Minute)
+				defer runCancel()
+				name, size, err := CreateSQLBackup(runCtx, cfg.databaseURL, cfg.backupDir)
+				if err != nil {
+					RecordCronRun(pool, j.ID, "error: "+err.Error(), time.Since(start).Milliseconds(), false)
+					slog.Warn("system cron failed", "id", j.ID, "error", err)
+				} else {
+					removed := PruneOldBackups(cfg.backupDir, j.MaxBackups)
+					msg := fmt.Sprintf("ok (%s, %d bytes, pruned %d old)", name, size, removed)
+					RecordCronRun(pool, j.ID, msg, time.Since(start).Milliseconds(), true)
+					slog.Info("system cron executed", "id", j.ID, "result", msg)
+				}
+			default:
+				msg, err := ExecuteCustomCron(context.Background(), pool, j)
+				if err != nil {
+					slog.Warn("cron job failed", "id", j.ID, "kind", j.Kind, "error", err)
+				} else {
+					slog.Info("cron job executed", "id", j.ID, "kind", j.Kind, "result", msg)
+				}
 			}
 		}(job)
 	}

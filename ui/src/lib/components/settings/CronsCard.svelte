@@ -19,14 +19,31 @@
 		description: string;
 		enabled: boolean;
 		is_system?: boolean;
+		max_backups?: number;
 		last_run_at?: string;
 		last_status?: string;
+	}
+
+	interface CronRunLog {
+		id: number;
+		cron_id: string;
+		status: string;
+		duration_ms: number;
+		success: boolean;
+		created_at: string;
 	}
 
 	let crons = $state<CronJob[]>([]);
 	let runningId = $state<string | null>(null);
 	let showCreate = $state(false);
 	let creating = $state(false);
+	let editingId = $state<string | null>(null);
+	let editExpr = $state('');
+	let editMaxBackups = $state(7);
+	let savingEdit = $state(false);
+	let expandedLogsId = $state<string | null>(null);
+	let cronLogs = $state<CronRunLog[]>([]);
+	let loadingLogs = $state(false);
 
 	// New cron form state
 	let newId = $state('');
@@ -144,6 +161,58 @@
 		} catch (err) {
 			toast.error(err);
 		}
+	}
+
+	function startEdit(job: CronJob) {
+		if (editingId === job.id) {
+			editingId = null;
+			return;
+		}
+		editingId = job.id;
+		editExpr = job.expression;
+		editMaxBackups = job.max_backups ?? 7;
+	}
+
+	async function saveEdit(job: CronJob) {
+		savingEdit = true;
+		try {
+			const payload: Record<string, unknown> = { expression: editExpr.trim() };
+			if (job.id === '__mbAutoBackup__') {
+				payload.max_backups = Number(editMaxBackups) || 0;
+			}
+			await apiRequest(`/api/crons/${encodeURIComponent(job.id)}`, {
+				method: 'PATCH',
+				body: JSON.stringify(payload)
+			});
+			toast.success(`Updated "${job.id}"`);
+			editingId = null;
+			await load();
+		} catch (err) {
+			toast.error(err, 'Failed to update cron job');
+		} finally {
+			savingEdit = false;
+		}
+	}
+
+	async function loadLogs(id: string) {
+		loadingLogs = true;
+		try {
+			const res = await apiRequest<{ items: CronRunLog[] }>(`/api/crons/${encodeURIComponent(id)}/logs`);
+			cronLogs = res.items ?? [];
+		} catch {
+			cronLogs = [];
+		} finally {
+			loadingLogs = false;
+		}
+	}
+
+	async function toggleLogs(id: string) {
+		if (expandedLogsId === id) {
+			expandedLogsId = null;
+			return;
+		}
+		expandedLogsId = id;
+		await loadLogs(id);
 	}
 
 	function fmtTime(iso?: string): string {
@@ -304,69 +373,164 @@
 
 	<div class="divide-y divide-border rounded-md border border-border">
 		{#each crons as job (job.id)}
-			<div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-				<div class="min-w-0 flex-1 space-y-1">
-					<div class="flex flex-wrap items-center gap-2">
-						<span class="font-mono text-xs font-semibold text-foreground">{job.id}</span>
-						<code class="rounded bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">{job.expression}</code>
-						{#if job.is_system}
-							<span class="rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground uppercase">System</span>
-						{:else if job.kind === 'sql'}
-							<span class="inline-flex items-center gap-1 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-400">
-								<Database class="h-3 w-3" /> SQL
-							</span>
-						{:else}
-							<span class="inline-flex items-center gap-1 rounded bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-purple-700 dark:text-purple-400">
-								<Globe class="h-3 w-3" /> {job.method || 'HTTP'}
-							</span>
-						{/if}
-					</div>
-					<p class="truncate text-xs text-muted-foreground">{job.description || job.target}</p>
-					{#if job.last_run_at || job.last_status}
-						<div class="flex flex-wrap items-center gap-2 text-[11px]">
-							{#if job.last_run_at}
-								<span class="font-mono text-muted-foreground">Last run: {fmtTime(job.last_run_at)}</span>
+			<div class="px-4 py-3">
+				<div class="flex flex-wrap items-center justify-between gap-3">
+					<div class="min-w-0 flex-1 space-y-1">
+						<div class="flex flex-wrap items-center gap-2">
+							<span class="font-mono text-xs font-semibold text-foreground">{job.id}</span>
+							<code class="rounded bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">{job.expression}</code>
+							{#if job.is_system}
+								<span class="rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground uppercase">System</span>
+							{:else if job.kind === 'sql'}
+								<span class="inline-flex items-center gap-1 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-400">
+									<Database class="h-3 w-3" /> SQL
+								</span>
+							{:else}
+								<span class="inline-flex items-center gap-1 rounded bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-purple-700 dark:text-purple-400">
+									<Globe class="h-3 w-3" /> {job.method || 'HTTP'}
+								</span>
 							{/if}
-							{#if job.last_status}
-								<span
-									class="rounded px-1.5 py-0.5 font-mono {job.last_status.startsWith('error')
-										? 'bg-destructive/15 text-destructive'
-										: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'}"
-								>
-									{job.last_status}
+							{#if job.id === '__mbAutoBackup__'}
+								<span class="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-700 dark:text-amber-300">
+									{job.max_backups && job.max_backups > 0 ? `Keep ${job.max_backups} files` : 'Keep all'}
 								</span>
 							{/if}
 						</div>
-					{/if}
-				</div>
-
-				<div class="flex items-center gap-2.5">
-					{#if !job.is_system}
-						<Switch checked={job.enabled} onChange={(v) => toggleEnabled(job, v)} />
-					{/if}
-					<button
-						type="button"
-						disabled={runningId === job.id}
-						onclick={() => runNow(job.id)}
-						class="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition hover:bg-muted disabled:opacity-50"
-					>
-						{#if runningId === job.id}
-							<RefreshCw class="h-3.5 w-3.5 animate-spin" /> Running...
-						{:else}
-							<Play class="h-3.5 w-3.5" /> Run
+						<p class="truncate text-xs text-muted-foreground">{job.description || job.target}</p>
+						{#if job.last_run_at || job.last_status}
+							<div class="flex flex-wrap items-center gap-2 text-[11px]">
+								{#if job.last_run_at}
+									<span class="font-mono text-muted-foreground">Last run: {fmtTime(job.last_run_at)}</span>
+								{/if}
+								{#if job.last_status}
+									<span
+										class="rounded px-1.5 py-0.5 font-mono {job.last_status.startsWith('error')
+											? 'bg-destructive/15 text-destructive'
+											: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'}"
+									>
+										{job.last_status}
+									</span>
+								{/if}
+							</div>
 						{/if}
-					</button>
-					{#if !job.is_system}
+					</div>
+
+					<div class="flex items-center gap-2">
+						<Switch checked={job.enabled} onChange={(v) => toggleEnabled(job, v)} />
 						<button
 							type="button"
-							onclick={() => removeCron(job.id)}
-							title="Delete cron job"
-							class="cursor-pointer rounded-md p-1.5 text-muted-foreground transition hover:bg-destructive/15 hover:text-destructive"
+							onclick={() => startEdit(job)}
+							class="cursor-pointer rounded-md border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground transition hover:bg-muted"
 						>
-							<Trash2 class="h-3.5 w-3.5" />
+							{editingId === job.id ? 'Close' : 'Edit'}
 						</button>
-					{/if}
+						<button
+							type="button"
+							onclick={() => toggleLogs(job.id)}
+							class="cursor-pointer rounded-md border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground transition hover:bg-muted"
+						>
+							History
+						</button>
+						<button
+							type="button"
+							disabled={runningId === job.id}
+							onclick={async () => {
+								await runNow(job.id);
+								if (expandedLogsId === job.id) await loadLogs(job.id);
+							}}
+							class="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition hover:bg-muted disabled:opacity-50"
+						>
+							{#if runningId === job.id}
+								<RefreshCw class="h-3.5 w-3.5 animate-spin" /> Running...
+							{:else}
+								<Play class="h-3.5 w-3.5" /> Run
+							{/if}
+						</button>
+						{#if !job.is_system}
+							<button
+								type="button"
+								onclick={() => removeCron(job.id)}
+								title="Delete cron job"
+								class="cursor-pointer rounded-md p-1.5 text-muted-foreground transition hover:bg-destructive/15 hover:text-destructive"
+							>
+								<Trash2 class="h-3.5 w-3.5" />
+							</button>
+						{/if}
+					</div>
 				</div>
+
+				{#if editingId === job.id}
+					<div class="mt-3 flex flex-wrap items-end gap-3 rounded-md border border-border bg-muted/30 p-3 text-xs">
+						<div class="min-w-[180px] flex-1">
+							<label for="edit-expr-{job.id}" class="mb-1 block text-[11px] font-medium text-muted-foreground">Schedule (5-field cron)</label>
+							<input
+								id="edit-expr-{job.id}"
+								type="text"
+								bind:value={editExpr}
+								class="w-full rounded border border-input bg-background px-2.5 py-1.5 font-mono text-xs outline-none focus:border-ring"
+							/>
+						</div>
+						{#if job.id === '__mbAutoBackup__'}
+							<div class="w-40">
+								<label for="edit-keep-{job.id}" class="mb-1 block text-[11px] font-medium text-muted-foreground">Keep latest files (0 = all)</label>
+								<input
+									id="edit-keep-{job.id}"
+									type="number"
+									min="0"
+									max="365"
+									bind:value={editMaxBackups}
+									class="w-full rounded border border-input bg-background px-2.5 py-1.5 font-mono text-xs outline-none focus:border-ring"
+								/>
+							</div>
+						{/if}
+						<button
+							type="button"
+							disabled={savingEdit}
+							onclick={() => saveEdit(job)}
+							class="cursor-pointer rounded-md bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground transition hover:opacity-90 disabled:opacity-50"
+						>
+							{savingEdit ? 'Saving...' : 'Save'}
+						</button>
+					</div>
+				{/if}
+
+				{#if expandedLogsId === job.id}
+					<div class="mt-3 rounded-md border border-border bg-muted/30 p-3">
+						<div class="mb-2 flex items-center justify-between">
+							<span class="text-[11px] font-semibold text-foreground">Run History (latest 50)</span>
+							<button
+								type="button"
+								onclick={() => loadLogs(job.id)}
+								class="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground"
+							>
+								Refresh
+							</button>
+						</div>
+						{#if loadingLogs}
+							<p class="text-[11px] text-muted-foreground">Loading history...</p>
+						{:else if cronLogs.length === 0}
+							<p class="text-[11px] text-muted-foreground">No runs recorded yet.</p>
+						{:else}
+							<div class="max-h-56 divide-y divide-border overflow-y-auto">
+								{#each cronLogs as log (log.id)}
+									<div class="flex flex-wrap items-center justify-between gap-2 py-1.5 text-[11px]">
+										<div class="flex flex-wrap items-center gap-2">
+											<span
+												class="rounded px-1.5 py-0.5 font-mono {log.success
+													? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+													: 'bg-destructive/15 text-destructive'}"
+											>
+												{log.status}
+											</span>
+											<span class="font-mono text-muted-foreground">{log.duration_ms}ms</span>
+										</div>
+										<span class="font-mono text-muted-foreground">{fmtTime(log.created_at)}</span>
+									</div>
+								{/each}
+							</div>
+						{/if}
+					</div>
+				{/if}
 			</div>
 		{/each}
 	</div>

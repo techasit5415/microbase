@@ -218,6 +218,35 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 		`ALTER TABLE _logs ADD COLUMN IF NOT EXISTS user_agent TEXT NOT NULL DEFAULT '';`,
 		`ALTER TABLE _logs ADD COLUMN IF NOT EXISTS level INT NOT NULL DEFAULT 0;`,
 		`ALTER TABLE _webhooks ADD COLUMN IF NOT EXISTS auth_token TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE _webhooks ADD COLUMN IF NOT EXISTS filter_expr TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE _webhooks ADD COLUMN IF NOT EXISTS payload_template TEXT NOT NULL DEFAULT '';`,
+		`CREATE TABLE IF NOT EXISTS _webhook_logs (
+			id BIGSERIAL PRIMARY KEY,
+			webhook_id BIGINT NOT NULL REFERENCES _webhooks(id) ON DELETE CASCADE,
+			collection TEXT NOT NULL DEFAULT '',
+			event TEXT NOT NULL DEFAULT '',
+			status_code INT NOT NULL DEFAULT 0,
+			status_text TEXT NOT NULL DEFAULT '',
+			duration_ms BIGINT NOT NULL DEFAULT 0,
+			request_body TEXT NOT NULL DEFAULT '',
+			response_body TEXT NOT NULL DEFAULT '',
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		);
+		CREATE INDEX IF NOT EXISTS idx_webhook_logs_wid ON _webhook_logs (webhook_id, created_at DESC);`,
+		`ALTER TABLE _crons ADD COLUMN IF NOT EXISTS max_backups INT NOT NULL DEFAULT 7;`,
+		`INSERT INTO _crons (id, expression, kind, target, method, payload, description, enabled, max_backups) VALUES
+			('__mbLogsPrune__', '0 3 * * *', 'system', '', '', '', 'Prune _logs older than 7 days', TRUE, 0),
+			('__mbAutoBackup__', '0 2 * * *', 'system', '', '', '', 'Create PostgreSQL SQL snapshot via pg_dump', TRUE, 7)
+		ON CONFLICT (id) DO NOTHING;`,
+		`CREATE TABLE IF NOT EXISTS _cron_logs (
+			id BIGSERIAL PRIMARY KEY,
+			cron_id TEXT NOT NULL,
+			status TEXT NOT NULL DEFAULT '',
+			duration_ms BIGINT NOT NULL DEFAULT 0,
+			success BOOLEAN NOT NULL DEFAULT TRUE,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		);
+		CREATE INDEX IF NOT EXISTS idx_cron_logs_cid ON _cron_logs (cron_id, created_at DESC);`,
 	)
 
 	for _, sql := range migrations {

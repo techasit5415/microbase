@@ -71,9 +71,17 @@ Configure per-path-prefix rate limits at **Settings → Application** (`/_/setti
 
 Configure outbound event hooks in **Settings → Webhooks** (`/_/settings/webhooks`, `POST /api/webhooks`) for `create`, `update`, `delete`, or `*` events:
 
-- **Discord Webhook**: Sends formatted rich Embeds with collection name, event, and record payload.
-- **Firebase FCM (HTTP v1)**: Sends push notification payloads with `Authorization: Bearer <token>`.
-- **Generic HTTP**: POSTs JSON `{ "collection", "event", "record", "timestamp" }` with optional custom headers, HMAC signing secret, and configurable retry count (`max_retries`).
+- **Providers**:
+  - **Discord Webhook**: Sends formatted rich Embeds with collection name, event, and record payload.
+  - **Slack Webhook**: Sends Markdown-formatted messages to Slack Incoming Webhooks.
+  - **Telegram Bot**: Sends HTML-formatted messages to `https://api.telegram.org/bot<TOKEN>/sendMessage?chat_id=<CHAT_ID>`.
+  - **Firebase FCM (HTTP v1)**: Sends push notification payloads with `Authorization: Bearer <token>`.
+  - **Generic HTTP**: POSTs JSON `{ "collection", "event", "record", "timestamp" }` with optional custom headers, HMAC-SHA256 signing secret, and configurable retry count (`max_retries`).
+- **Filter Condition (`filter_expr`)**: Optional PocketBase-style condition (e.g. `status = "approved" && priority != "low"`) evaluated against the record before dispatching.
+- **Custom Payload Template (`payload_template`)**: Optional JSON template with `{{collection}}`, `{{event}}`, `{{timestamp}}`, and `{{record.field}}` placeholders (JSON-escaped automatically).
+- **Delivery History & Replay**:
+  - `GET /api/webhooks/:id/logs` — Inspect the latest 50 delivery attempts (HTTP status, latency, request/response body; retained up to 100 per webhook).
+  - `POST /api/webhooks/:id/logs/:logId/replay` — Re-send any previous delivery payload on demand.
 - Use **Test** (`POST /api/webhooks/:id/test`) to verify delivery immediately.
 - **SSRF Protection**: Outbound webhook and HTTP cron requests block loopback, private LAN, and link-local/metadata IP ranges (`127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.169.254`) and disable automatic redirects by default. For trusted self-hosted LAN targets, opt in with `ALLOW_PRIVATE_WEBHOOKS=true`.
 
@@ -138,9 +146,11 @@ If your collections do **not** use any `vector` field types and `pgvector` was o
 ## Cron Jobs
 
 Manage scheduled maintenance jobs in **Settings → Crons** (`/_/settings/crons`):
-- `GET /api/crons` — List jobs (including built-in `__mbLogsPrune__` and `__mbAutoBackup__`).
-- `POST /api/crons` / `PATCH /api/crons/:id` / `DELETE /api/crons/:id` — Create, edit, or delete schedules.
+- `GET /api/crons` — List jobs (including editable built-in system jobs `__mbLogsPrune__` and `__mbAutoBackup__`).
+- `POST /api/crons` / `PATCH /api/crons/:id` / `DELETE /api/crons/:id` — Create, edit schedule/enabled/retention (`max_backups`), or delete custom schedules.
 - `POST /api/crons/:id/run` — Trigger any job immediately on demand.
+- `GET /api/crons/:id/logs` — View the latest 50 execution history records (status, duration in ms, timestamp).
+- **Backup Retention (`__mbAutoBackup__`)**: Configure `max_backups` (default `7`, set `0` to keep all) to automatically prune older `microbase_*.sql` files after each scheduled or manual backup run.
 
 ---
 

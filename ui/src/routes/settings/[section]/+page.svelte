@@ -42,10 +42,12 @@
 
 	interface WebhookRow {
 		id: number;
-		provider: 'generic' | 'discord' | 'fcm';
+		provider: 'generic' | 'discord' | 'slack' | 'telegram' | 'fcm';
 		collection: string;
 		event: string;
 		url: string;
+		filter_expr?: string;
+		payload_template?: string;
 		has_token?: boolean;
 		has_secret?: boolean;
 		headers?: Record<string, string>;
@@ -94,11 +96,29 @@
 	let savingRedis = $state(false);
 	let webhooks = $state<WebhookRow[]>([]);
 	let redisManagedByConfig = $state(false);
-	let hookProvider = $state<'discord' | 'fcm' | 'generic'>('discord');
+	let hookProvider = $state<'discord' | 'slack' | 'telegram' | 'fcm' | 'generic'>('discord');
 	let hookSecret = $state('');
 	let hookHeadersJson = $state('');
+	let hookFilterExpr = $state('');
+	let hookPayloadTemplate = $state('');
 	let hookMaxRetries = $state(3);
 	let testingHookId = $state<number | null>(null);
+	let expandedLogsHookId = $state<number | null>(null);
+	let webhookLogs = $state<
+		Array<{
+			id: number;
+			collection: string;
+			event: string;
+			status_code: number;
+			status_text: string;
+			duration_ms: number;
+			request_body: string;
+			response_body: string;
+			created_at: string;
+		}>
+	>([]);
+	let loadingHookLogs = $state(false);
+	let replayingLogId = $state<number | null>(null);
 	let hookCol = $state('*');
 	let hookEvent = $state('create');
 	let hookUrl = $state('');
@@ -121,6 +141,8 @@
 
 	const providerOptions = [
 		{ value: 'discord', label: 'Discord Webhook' },
+		{ value: 'slack', label: 'Slack Webhook' },
+		{ value: 'telegram', label: 'Telegram Bot' },
 		{ value: 'fcm', label: 'Firebase FCM' },
 		{ value: 'generic', label: 'Generic HTTP' }
 	];
@@ -194,6 +216,8 @@
 					collection: hookCol.trim() || '*',
 					event: hookEvent,
 					url: hookUrl.trim(),
+					filter_expr: hookFilterExpr.trim(),
+					payload_template: hookPayloadTemplate.trim(),
 					auth_token: hookAuthToken.trim(),
 					secret: hookSecret.trim(),
 					headers,
@@ -201,6 +225,8 @@
 				})
 			});
 			hookUrl = '';
+			hookFilterExpr = '';
+			hookPayloadTemplate = '';
 			hookAuthToken = '';
 			hookSecret = '';
 			hookHeadersJson = '';
@@ -230,11 +256,51 @@
 			const res = await apiRequest<{ status: string }>(`/api/webhooks/${id}/test`, { method: 'POST' });
 			toast.success(`Test sent: ${res.status}`);
 			await loadAll();
+			if (expandedLogsHookId === id) await loadWebhookLogs(id);
 		} catch (err) {
 			toast.error(err, 'Webhook test failed');
 			await loadAll();
+			if (expandedLogsHookId === id) await loadWebhookLogs(id);
 		} finally {
 			testingHookId = null;
+		}
+	}
+
+	async function loadWebhookLogs(id: number) {
+		loadingHookLogs = true;
+		try {
+			const res = await apiRequest<{ items: typeof webhookLogs }>(`/api/webhooks/${id}/logs`);
+			webhookLogs = res.items ?? [];
+		} catch {
+			webhookLogs = [];
+		} finally {
+			loadingHookLogs = false;
+		}
+	}
+
+	async function toggleWebhookLogs(id: number) {
+		if (expandedLogsHookId === id) {
+			expandedLogsHookId = null;
+			return;
+		}
+		expandedLogsHookId = id;
+		await loadWebhookLogs(id);
+	}
+
+	async function replayWebhookLog(webhookId: number, logId: number) {
+		replayingLogId = logId;
+		try {
+			const res = await apiRequest<{ status: string }>(`/api/webhooks/${webhookId}/logs/${logId}/replay`, {
+				method: 'POST'
+			});
+			toast.success(`Replayed: ${res.status}`);
+			await loadAll();
+			await loadWebhookLogs(webhookId);
+		} catch (err) {
+			toast.error(err, 'Replay failed');
+			await loadWebhookLogs(webhookId);
+		} finally {
+			replayingLogId = null;
 		}
 	}
 
@@ -462,9 +528,9 @@
 						<CronsCard />
 					{:else if activeSection === 'webhooks'}
 						<div class="rounded-md border border-border bg-card p-5">
-							<h2 class="mb-1 text-sm font-semibold">Notification Hooks (Discord / FCM / Webhook)</h2>
+							<h2 class="mb-1 text-sm font-semibold">Notification Hooks (Discord / Slack / Telegram / FCM / Webhook)</h2>
 							<p class="mb-4 text-xs text-muted-foreground">
-								Automatically send Discord Embeds, Firebase FCM push notifications, or HTTP JSON webhooks on record events.
+								Automatically send Discord Embeds, Slack/Telegram messages, Firebase FCM push notifications, or custom JSON webhooks on record events.
 							</p>
 							<form onsubmit={addWebhook} class="space-y-2.5">
 								<div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -482,7 +548,11 @@
 										type="url"
 										required
 										bind:value={hookUrl}
-										placeholder="https://discord.com/api/webhooks/..."
+										placeholder={hookProvider === 'telegram'
+											? 'https://api.telegram.org/bot<TOKEN>/sendMessage?chat_id=<CHAT_ID>'
+											: hookProvider === 'slack'
+												? 'https://hooks.slack.com/services/...'
+												: 'https://discord.com/api/webhooks/...'}
 										class="min-w-0 flex-1 rounded-md border border-input bg-background px-3 py-2 font-mono text-xs outline-none focus:border-ring"
 									/>
 									<button
@@ -492,6 +562,18 @@
 										<Plus class="h-3.5 w-3.5" /> Add Hook
 									</button>
 								</div>
+								<input
+									type="text"
+									bind:value={hookFilterExpr}
+									placeholder='Filter Condition (optional, e.g. status = "approved" && priority != "low")'
+									class="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none focus:border-ring"
+								/>
+								<textarea
+									rows="2"
+									bind:value={hookPayloadTemplate}
+									placeholder={'Custom JSON Payload Template (optional, e.g. {"content": "New {{collection}}: {{record.id}}"})'}
+									class="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none focus:border-ring"
+								></textarea>
 								<div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
 									<input
 										type="password"
@@ -529,54 +611,127 @@
 							{#if webhooks.length > 0}
 								<div class="mt-4 divide-y divide-border rounded-md border border-border">
 									{#each webhooks as w (w.id)}
-										<div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3 text-xs">
-											<div class="min-w-0 flex-1 space-y-1">
-												<div class="flex flex-wrap items-center gap-1.5">
-													<span class="rounded bg-muted px-1.5 py-0.5 font-mono font-semibold">{w.provider}</span>
-													<span class="font-mono text-muted-foreground">{w.collection}:{w.event}</span>
-													{#if w.has_secret}
-														<span class="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
-															<ShieldCheck class="h-3 w-3" /> HMAC
-														</span>
-													{/if}
-													<span class="rounded bg-muted/70 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">retry {w.max_retries ?? 3}x</span>
-												</div>
-												<div class="truncate font-mono text-foreground">{w.url}</div>
-												{#if w.last_status}
-													<div class="flex items-center gap-2 text-[11px]">
-														<span
-															class="rounded px-1.5 py-0.5 font-mono {w.last_status.startsWith('error')
-																? 'bg-destructive/15 text-destructive'
-																: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'}"
-														>
-															{w.last_status}
-														</span>
+										<div class="px-3.5 py-3 text-xs">
+											<div class="flex flex-wrap items-center justify-between gap-3">
+												<div class="min-w-0 flex-1 space-y-1">
+													<div class="flex flex-wrap items-center gap-1.5">
+														<span class="rounded bg-muted px-1.5 py-0.5 font-mono font-semibold">{w.provider}</span>
+														<span class="font-mono text-muted-foreground">{w.collection}:{w.event}</span>
+														{#if w.filter_expr}
+															<span class="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-700 dark:text-amber-300">
+																if: {w.filter_expr}
+															</span>
+														{/if}
+														{#if w.payload_template}
+															<span class="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:text-sky-300">
+																Custom template
+															</span>
+														{/if}
+														{#if w.has_secret}
+															<span class="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+																<ShieldCheck class="h-3 w-3" /> HMAC
+															</span>
+														{/if}
+														<span class="rounded bg-muted/70 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">retry {w.max_retries ?? 3}x</span>
 													</div>
-												{/if}
-											</div>
-											<div class="flex items-center gap-2">
-												<Switch checked={w.enabled} onChange={(v) => toggleWebhook(w, v)} />
-												<button
-													type="button"
-													disabled={testingHookId === w.id}
-													onclick={() => testWebhook(w.id)}
-													class="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium transition hover:bg-muted disabled:opacity-50"
-												>
-													{#if testingHookId === w.id}
-														<RefreshCw class="h-3 w-3 animate-spin" />
-													{:else}
-														<Play class="h-3 w-3" />
+													<div class="truncate font-mono text-foreground">{w.url}</div>
+													{#if w.last_status}
+														<div class="flex items-center gap-2 text-[11px]">
+															<span
+																class="rounded px-1.5 py-0.5 font-mono {w.last_status.startsWith('error')
+																	? 'bg-destructive/15 text-destructive'
+																	: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'}"
+															>
+																{w.last_status}
+															</span>
+														</div>
 													{/if}
-													Test
-												</button>
-												<button
-													type="button"
-													onclick={() => removeWebhook(w.id)}
-													class="cursor-pointer rounded p-1 text-muted-foreground hover:text-destructive"
-												>
-													<Trash2 class="h-3.5 w-3.5" />
-												</button>
+												</div>
+												<div class="flex items-center gap-2">
+													<Switch checked={w.enabled} onChange={(v) => toggleWebhook(w, v)} />
+													<button
+														type="button"
+														onclick={() => toggleWebhookLogs(w.id)}
+														class="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium transition hover:bg-muted"
+													>
+														History
+													</button>
+													<button
+														type="button"
+														disabled={testingHookId === w.id}
+														onclick={() => testWebhook(w.id)}
+														class="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium transition hover:bg-muted disabled:opacity-50"
+													>
+														{#if testingHookId === w.id}
+															<RefreshCw class="h-3 w-3 animate-spin" />
+														{:else}
+															<Play class="h-3 w-3" />
+														{/if}
+														Test
+													</button>
+													<button
+														type="button"
+														onclick={() => removeWebhook(w.id)}
+														class="cursor-pointer rounded p-1 text-muted-foreground hover:text-destructive"
+													>
+														<Trash2 class="h-3.5 w-3.5" />
+													</button>
+												</div>
 											</div>
+
+											{#if expandedLogsHookId === w.id}
+												<div class="mt-3 rounded-md border border-border bg-muted/30 p-3">
+													<div class="mb-2 flex items-center justify-between">
+														<span class="text-[11px] font-semibold text-foreground">Delivery History (latest 50)</span>
+														<button
+															type="button"
+															onclick={() => loadWebhookLogs(w.id)}
+															class="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground"
+														>
+															Refresh
+														</button>
+													</div>
+													{#if loadingHookLogs}
+														<p class="text-[11px] text-muted-foreground">Loading logs...</p>
+													{:else if webhookLogs.length === 0}
+														<p class="text-[11px] text-muted-foreground">No deliveries recorded yet.</p>
+													{:else}
+														<div class="max-h-64 divide-y divide-border overflow-y-auto">
+															{#each webhookLogs as log (log.id)}
+																<div class="flex flex-wrap items-start justify-between gap-2 py-2 text-[11px]">
+																	<div class="min-w-0 flex-1 space-y-0.5">
+																		<div class="flex flex-wrap items-center gap-1.5">
+																			<span
+																				class="rounded px-1.5 py-0.5 font-mono {log.status_text.startsWith('error')
+																					? 'bg-destructive/15 text-destructive'
+																					: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'}"
+																			>
+																				{log.status_text}
+																			</span>
+																			<span class="font-mono text-muted-foreground">{log.collection}:{log.event}</span>
+																			<span class="font-mono text-muted-foreground">{log.duration_ms}ms</span>
+																			<span class="font-mono text-muted-foreground">{log.created_at.slice(0, 19).replace('T', ' ')}</span>
+																		</div>
+																		{#if log.response_body}
+																			<div class="truncate font-mono text-[10px] text-muted-foreground">
+																				resp: {log.response_body}
+																			</div>
+																		{/if}
+																	</div>
+																	<button
+																		type="button"
+																		disabled={replayingLogId === log.id}
+																		onclick={() => replayWebhookLog(w.id, log.id)}
+																		class="shrink-0 cursor-pointer rounded border border-border bg-background px-2 py-0.5 text-[10px] font-medium hover:bg-muted disabled:opacity-50"
+																	>
+																		{replayingLogId === log.id ? 'Replaying...' : 'Replay'}
+																	</button>
+																</div>
+															{/each}
+														</div>
+													{/if}
+												</div>
+											{/if}
 										</div>
 									{/each}
 								</div>

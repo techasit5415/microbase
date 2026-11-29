@@ -83,3 +83,34 @@ func (h *WebhookController) Delete(c echo.Context) error {
 	}
 	return response.OK(c, map[string]any{"deleted": id})
 }
+
+func (h *WebhookController) ListLogs(c echo.Context) error {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		return response.Error(c, http.StatusBadRequest, "INVALID_ID", "invalid webhook id")
+	}
+	items, err := h.service.ListLogs(c.Request().Context(), id, 50)
+	if err != nil {
+		return response.Error(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+	}
+	return response.OK(c, map[string]any{"items": items})
+}
+
+func (h *WebhookController) ReplayLog(c echo.Context) error {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		return response.Error(c, http.StatusBadRequest, "INVALID_ID", "invalid webhook id")
+	}
+	logID, err := strconv.ParseInt(c.Param("logId"), 10, 64)
+	if err != nil {
+		return response.Error(c, http.StatusBadRequest, "INVALID_ID", "invalid log id")
+	}
+	status, err := h.service.ReplayLog(c.Request().Context(), id, logID)
+	if errors.Is(err, services.ErrRecordNotFound) {
+		return response.Error(c, http.StatusNotFound, "NOT_FOUND", "webhook or delivery log not found")
+	}
+	if err != nil {
+		return response.Error(c, http.StatusBadGateway, "WEBHOOK_REPLAY_FAILED", status)
+	}
+	return response.OK(c, map[string]any{"id": id, "log_id": logID, "status": status})
+}
