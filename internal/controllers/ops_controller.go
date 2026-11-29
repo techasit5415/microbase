@@ -978,7 +978,6 @@ func (h *OpsController) UpdateDatabase(c echo.Context) error {
 	})
 }
 
-
 // GetAppSettings handles GET /api/settings/app (public-safe UI branding for guests, full config for superusers).
 func (h *OpsController) GetAppSettings(c echo.Context) error {
 	cfg := services.GetCachedAppSettings()

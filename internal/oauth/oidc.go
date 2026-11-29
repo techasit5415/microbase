@@ -22,8 +22,8 @@ var urlTemplateRe = regexp.MustCompile(`\{([a-zA-Z0-9_.-]+)\}`)
 // OIDCProvider supports both standard OIDC discovery and custom OAuth2/IAM endpoints with JSON claim mapping.
 type OIDCProvider struct {
 	providerName  string
-	cfg          *oauth2.Config
-	verifier     *gooidc.IDTokenVerifier
+	cfg           *oauth2.Config
+	verifier      *gooidc.IDTokenVerifier
 	userInfoURL   string
 	profileAPIURL string
 	profileAPIKey string
@@ -46,18 +46,6 @@ func NewOIDCProvider(ctx context.Context, pc ProviderConfig, redirectURL string)
 	authURL := strings.TrimSpace(pc.AuthURL)
 	tokenURL := strings.TrimSpace(pc.TokenURL)
 	userInfoURL := strings.TrimSpace(pc.UserInfoURL)
-	if providerName == "scikmitl" {
-		if authURL == "" {
-			authURL = "https://iam.science.kmitl.ac.th/o/oauth2/auth"
-		}
-		if tokenURL == "" {
-			tokenURL = "https://api.science.kmitl.ac.th/iam/oidc2/token"
-		}
-		if userInfoURL == "" {
-			userInfoURL = "https://api.science.kmitl.ac.th/iam/oidc2/userinfo"
-		}
-	}
-
 	if authURL != "" && tokenURL != "" {
 		endpoint = oauth2.Endpoint{
 			AuthURL:  authURL,
@@ -83,7 +71,7 @@ func NewOIDCProvider(ctx context.Context, pc ProviderConfig, redirectURL string)
 	}
 
 	return &OIDCProvider{
-		providerName:  providerName,
+		providerName: providerName,
 		cfg: &oauth2.Config{
 			ClientID:     pc.ClientID,
 			ClientSecret: pc.ClientSecret,
