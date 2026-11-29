@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"github.com/labstack/echo/v4"
+	"github.com/techasit5415/microbase/internal/services"
 	"github.com/techasit5415/microbase/internal/storage"
 	"image"
 	"image/png"
@@ -34,7 +35,15 @@ func TestThumbnailPreservesAtLeastOnePixel(t *testing.T) {
 }
 func TestFileUploadDownload(t *testing.T) {
 	e := echo.New()
-	h := NewFileController(storage.NewSwitchableStorage(t.TempDir(), nil))
+	authSvc := services.NewAuthService(nil, "test-secret-key-12345")
+	h := NewFileController(storage.NewSwitchableStorage(t.TempDir(), nil), authSvc)
+	// Downloads always require a session or file token; simulate an authenticated session.
+	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			c.Set("auth_claims", &services.AuthClaims{RecordID: "u1", Collection: "users", Email: "u@test.com", Role: "user"})
+			return next(c)
+		}
+	})
 	e.POST("/files", h.Upload)
 	e.GET("/files/:filename", h.Serve)
 	var b bytes.Buffer

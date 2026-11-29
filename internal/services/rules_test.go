@@ -106,7 +106,7 @@ func TestUsersCollectionRowLevelRule(t *testing.T) {
 
 
 func TestPocketBaseParityRules(t *testing.T) {
-	userClaims := &AuthClaims{UserID: "usr_123", RecordID: "usr_123", Email: "student@example.edu", Role: "user"}
+	userClaims := &AuthClaims{UserID: "usr_123", RecordID: "usr_123", Collection: "users", Email: "student@example.edu", Role: "user"}
 
 	announcements := &models.Collection{
 		Name: "announcements",

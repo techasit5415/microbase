@@ -598,7 +598,7 @@
 									.map((d) => d.trim().toLowerCase())
 									.filter(Boolean);
 							}}
-							placeholder="e.g. kmitl.ac.th, company.com"
+							placeholder="e.g. example.com, company.com"
 							class="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none focus:border-ring"
 						/>
 					</div>

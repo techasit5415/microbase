@@ -511,7 +511,7 @@
 											<td class="px-3 py-[var(--row-py)] whitespace-nowrap">
 												<span class="rounded-[var(--radius)] bg-secondary px-1.5 py-0.5 font-mono text-xs">zvxpzeryp55umz4</span>
 											</td>
-											<td class="px-3 py-[var(--row-py)] whitespace-nowrap">67050200@kmitl.ac.th</td>
+							<td class="px-3 py-[var(--row-py)] whitespace-nowrap">alex@example.com</td>
 											<td class="px-3 py-[var(--row-py)] whitespace-nowrap">
 												<span class="rounded-[var(--radius)] bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">True</span>
 											</td>
@@ -522,7 +522,7 @@
 											<td class="px-3 py-[var(--row-py)] whitespace-nowrap">
 												<span class="rounded-[var(--radius)] bg-secondary px-1.5 py-0.5 font-mono text-xs">ztq33z0yf1gu50m</span>
 											</td>
-											<td class="px-3 py-[var(--row-py)] whitespace-nowrap">66050762@kmitl.ac.th</td>
+							<td class="px-3 py-[var(--row-py)] whitespace-nowrap">sam@example.com</td>
 											<td class="px-3 py-[var(--row-py)] whitespace-nowrap">
 												<span class="rounded-[var(--radius)] bg-secondary px-2 py-0.5 text-xs font-medium text-muted-foreground">False</span>
 											</td>

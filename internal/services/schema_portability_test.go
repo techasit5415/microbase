@@ -64,8 +64,9 @@ func TestParsePocketBaseSchemaAndDDL(t *testing.T) {
 	if !strings.Contains(ddl, `"id" TEXT PRIMARY KEY`) {
 		t.Fatalf("expected TEXT primary key in DDL: %s", ddl)
 	}
-	if !strings.Contains(ddl, `"user_id" BIGINT REFERENCES "users"(id)`) {
-		t.Fatalf("expected BIGINT FK to users in DDL: %s", ddl)
+	// Implicit "users" was removed: an unresolved PB users relation stays a plain TEXT column without FK.
+	if !strings.Contains(ddl, `"user_id" TEXT,`) || strings.Contains(ddl, `REFERENCES "users"`) {
+		t.Fatalf("expected plain TEXT user_id without users FK in DDL: %s", ddl)
 	}
 	if !strings.Contains(ddl, `"category" TEXT REFERENCES "Categories"(id)`) {
 		t.Fatalf("expected TEXT FK to Categories in DDL: %s", ddl)

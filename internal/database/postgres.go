@@ -116,17 +116,8 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 		`INSERT INTO _oauth_providers (name, display_name) VALUES
 			('google', 'Google'),
 			('discord', 'Discord'),
-			('oidc', 'OpenID Connect (OIDC)'),
-			('scikmitl', 'KMITL OAuth')
+			('oidc', 'OpenID Connect (OIDC)')
 		ON CONFLICT (name) DO NOTHING;`,
-		// Remove only the historical built-in KMITL endpoint defaults. Values a
-		// deployment has changed itself are preserved for the administrator.
-		`UPDATE _oauth_providers
-		 SET enabled = FALSE, auth_url = '', token_url = '', userinfo_url = '', profile_api_url = '', scopes = 'openid email profile'
-		 WHERE name = 'scikmitl'
-		   AND auth_url = 'https://iam.science.kmitl.ac.th/o/oauth2/auth'
-		   AND token_url = 'https://api.science.kmitl.ac.th/iam/oidc2/token'
-		   AND userinfo_url = 'https://api.science.kmitl.ac.th/iam/oidc2/userinfo';`,
 		`CREATE TABLE IF NOT EXISTS _crons (
 			id          TEXT PRIMARY KEY,
 			expression  TEXT NOT NULL,

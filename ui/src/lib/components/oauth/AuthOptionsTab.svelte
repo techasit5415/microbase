@@ -270,12 +270,12 @@
 								</div>
 							</div>
 
-							{#if editingProvider.name === 'oidc' || editingProvider.name === 'scikmitl'}
+							{#if editingProvider.name === 'oidc'}
 								<div class="space-y-3 rounded-md border border-border bg-muted/25 p-3.5">
 									<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
 										<div>
 											<label for="oa-dname" class="mb-1 block text-xs font-medium">Display name</label>
-											<input id="oa-dname" type="text" bind:value={displayName} placeholder={editingProvider.name === 'scikmitl' ? 'KMITL Science IAM (OIDC)' : 'OpenID Connect (OIDC)'} class="w-full rounded-md border border-input bg-background px-3 py-1.5 text-xs outline-none focus:border-ring" />
+											<input id="oa-dname" type="text" bind:value={displayName} placeholder="Custom OpenID Connect" class="w-full rounded-md border border-input bg-background px-3 py-1.5 text-xs outline-none focus:border-ring" />
 										</div>
 										<div>
 											<label for="oa-scopes" class="mb-1 block text-xs font-medium">Scopes</label>
@@ -284,38 +284,38 @@
 									</div>
 									<div>
 										<label for="oa-issuer" class="mb-1 block text-xs font-medium">OIDC Issuer URL</label>
-										<input id="oa-issuer" type="url" bind:value={issuerUrl} placeholder={editingProvider.name === 'scikmitl' ? 'Leave empty (KMITL IAM uses manual URLs)' : 'https://accounts.example.com'} class="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none focus:border-ring" />
+										<input id="oa-issuer" type="url" bind:value={issuerUrl} placeholder="https://accounts.example.com" class="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none focus:border-ring" />
 									</div>
 									<div class="grid grid-cols-1 gap-2.5">
 										<div>
 											<label for="oa-auth" class="mb-1 block text-xs font-medium">Auth URL</label>
-											<input id="oa-auth" type="url" bind:value={authUrl} placeholder={editingProvider.name === 'scikmitl' ? 'https://iam.science.kmitl.ac.th/o/oauth2/auth' : 'https://accounts.example.com/oauth/authorize'} class="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none focus:border-ring" />
+											<input id="oa-auth" type="url" bind:value={authUrl} placeholder="https://accounts.example.com/oauth/authorize" class="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none focus:border-ring" />
 										</div>
 										<div>
 											<label for="oa-token" class="mb-1 block text-xs font-medium">Token URL</label>
-											<input id="oa-token" type="url" bind:value={tokenUrl} placeholder={editingProvider.name === 'scikmitl' ? 'https://api.science.kmitl.ac.th/iam/oidc2/token' : 'https://accounts.example.com/oauth/token'} class="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none focus:border-ring" />
+											<input id="oa-token" type="url" bind:value={tokenUrl} placeholder="https://accounts.example.com/oauth/token" class="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none focus:border-ring" />
 										</div>
 										<div>
 											<label for="oa-userinfo" class="mb-1 block text-xs font-medium">UserInfo URL</label>
-											<input id="oa-userinfo" type="text" bind:value={userInfoUrl} placeholder={editingProvider.name === 'scikmitl' ? 'https://api.science.kmitl.ac.th/iam/oidc2/userinfo' : 'https://accounts.example.com/userinfo'} class="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none focus:border-ring" />
+											<input id="oa-userinfo" type="text" bind:value={userInfoUrl} placeholder="https://accounts.example.com/userinfo" class="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none focus:border-ring" />
 										</div>
-										{#if editingProvider.name === 'scikmitl'}
+										{#if editingProvider.name === 'oidc'}
 											<div>
 												<label for="oa-profile-url" class="mb-1 block text-xs font-medium">Profile API URL</label>
-												<input id="oa-profile-url" type="text" bind:value={profileApiUrl} placeholder={'https://api.science.kmitl.ac.th/iam/o/v2/users/email/{email}'} class="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none focus:border-ring" />
+												<input id="oa-profile-url" type="text" bind:value={profileApiUrl} placeholder="https://accounts.example.com/profile/{email}" class="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none focus:border-ring" />
 											</div>
 											<div>
 												<label for="oa-profile-key" class="mb-1 block text-xs font-medium">API Key</label>
-												<input id="oa-profile-key" type="password" bind:value={profileApiKey} placeholder={editingProvider.has_api_key ? '•••••••• (saved — leave blank to keep)' : 'Paste KMITL IAM Bearer API key...'} class="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none focus:border-ring" />
+												<input id="oa-profile-key" type="password" bind:value={profileApiKey} placeholder={editingProvider.has_api_key ? '•••••••• (saved — leave blank to keep)' : 'Bearer API key'} class="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none focus:border-ring" />
 											</div>
 										{/if}
 									</div>
 
-									{#if editingProvider.name === 'scikmitl'}
-									<!-- IAM Claim -> users Column Mapping -->
+									{#if editingProvider.name === 'oidc'}
+									<!-- Claim-to-field mapping -->
 									<div class="border-t border-border pt-3">
 										<div class="mb-2 flex items-center justify-between">
-											<span class="text-xs font-semibold">Claim / Field Mapping (IAM JSON Path &rarr; users column)</span>
+											<span class="text-xs font-semibold">Claim / Field Mapping</span>
 											<button type="button" onclick={() => (mappingRows = [...mappingRows, { col: '', path: '' }])} class="inline-flex cursor-pointer items-center gap-1 rounded border border-border bg-card px-2 py-0.5 text-xs font-medium hover:bg-muted">
 												<Plus class="h-3 w-3" /> Add mapping
 											</button>
@@ -326,7 +326,7 @@
 											<div class="space-y-1.5">
 												{#each mappingRows as row, idx (idx)}
 													<div class="flex items-center gap-2">
-														<input type="text" bind:value={row.col} placeholder="users col (e.g. name, sub)" class="w-1/2 rounded border border-input bg-background px-2.5 py-1 font-mono text-xs outline-none focus:border-ring" />
+												<input type="text" bind:value={row.col} placeholder="collection field (e.g. name, sub)" class="w-1/2 rounded border border-input bg-background px-2.5 py-1 font-mono text-xs outline-none focus:border-ring" />
 														<span class="text-xs text-muted-foreground">&larr;</span>
 														<input type="text" bind:value={row.path} placeholder="IAM path (e.g. firstname_th)" class="w-1/2 rounded border border-input bg-background px-2.5 py-1 font-mono text-xs outline-none focus:border-ring" />
 														<button type="button" onclick={() => (mappingRows = mappingRows.filter((_, i) => i !== idx))} class="cursor-pointer rounded p-1 text-muted-foreground hover:text-destructive">

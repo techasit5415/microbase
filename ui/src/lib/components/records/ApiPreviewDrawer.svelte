@@ -475,7 +475,7 @@
 			case 'auth-password':
 				return header + `\nconst authData = await mb.collection('${col}').authWithPassword(\n  'user@example.com',\n  'password123',\n);\n// mb.authStore.token & mb.authStore.record are now populated automatically`;
 			case 'auth-oauth2':
-				return header + `\n// redirect user to OAuth2/OIDC provider (e.g. 'scikmitl', 'oidc', 'google')\nconst url = mb.getOAuth2Url('scikmitl', window.location.origin + '/auth/callback');\nwindow.location.assign(url);\n\n// on /auth/callback?code=...\nconst authData = await mb.exchangeOAuth2Code(code);`;
+				return header + `\n// redirect user to a configured OAuth2/OIDC provider\nconst url = mb.getOAuth2Url('oidc', window.location.origin + '/auth/callback');\nwindow.location.assign(url);\n\n// on /auth/callback?code=...\nconst authData = await mb.exchangeOAuth2Code(code);`;
 			case 'auth-refresh':
 				return header + `\nconst authData = await mb.collection('${col}').authRefresh();`;
 			default:
