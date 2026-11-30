@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/techasit5415/microbase/internal/cache"
+	"github.com/techasit5415/microbase/internal/models"
 	"github.com/techasit5415/microbase/internal/testutil"
 	"io"
 	"net/http"
@@ -19,6 +20,15 @@ func TestOAuthStateExchangeAndAccountLink(t *testing.T) {
 	pool := testutil.Database(t)
 	ctx := context.Background()
 	store := cache.NewMemoryStore()
+	collections := NewCollectionService(pool, store)
+	if _, err := collections.Create(ctx, models.CreateCollectionRequest{Name: "accounts", Type: "auth", Fields: []models.FieldDef{{Name: "name", Type: "text"}}, APIRules: map[string]string{"create": "public"}}); err != nil {
+		t.Fatal(err)
+	}
+	oldSettings := GetCachedAppSettings()
+	defer SetCachedAppSettings(oldSettings)
+	settings := oldSettings
+	settings.AuthCollection = "accounts"
+	SetCachedAppSettings(settings)
 	svc := NewOAuthService(pool, store, NewAuthService(pool, "test-secret"))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -45,7 +55,7 @@ func TestOAuthStateExchangeAndAccountLink(t *testing.T) {
 	if _, err := svc.HandleCallback(ctx, "oidc", "code", "missing", "http://localhost/callback"); !errors.Is(err, ErrInvalidState) {
 		t.Fatal(err)
 	}
-	for _, redirect := range []string{"", "http://localhost/app"} {
+	for _, redirect := range []string{"", "http://localhost:3000/app"} {
 		authURL, err := svc.StartAuth(ctx, "oidc", "http://localhost/callback", redirect)
 		if err != nil {
 			t.Fatal(err)
@@ -77,14 +87,14 @@ func TestOAuthStateExchangeAndAccountLink(t *testing.T) {
 	}
 	var name string
 	var count int
-	pool.QueryRow(ctx, "SELECT name FROM users WHERE email='student@test.local'").Scan(&name)
+	pool.QueryRow(ctx, "SELECT name FROM accounts WHERE email='student@test.local'").Scan(&name)
 	pool.QueryRow(ctx, "SELECT count(*) FROM _oauth_accounts").Scan(&count)
 	if name != "Student" || count != 1 {
 		t.Fatal(name, count)
 	}
 	cfg.AllowedClaims = map[string][]string{"department": {"OTHER"}}
 	svc.UpdateProvider(ctx, "oidc", cfg)
-	authURL, _ := svc.StartAuth(ctx, "oidc", "http://localhost/callback", "http://localhost/app")
+	authURL, _ := svc.StartAuth(ctx, "oidc", "http://localhost/callback", "http://localhost:3000/app")
 	u, _ := url.Parse(authURL)
 	res, err := svc.HandleCallback(ctx, "oidc", "code", u.Query().Get("state"), "http://localhost/callback")
 	if err != nil || !strings.Contains(res.RedirectURL, "access_denied") {
@@ -92,6 +102,7 @@ func TestOAuthStateExchangeAndAccountLink(t *testing.T) {
 	}
 }
 func TestWebhookRetrySignatureAndClientErrors(t *testing.T) {
+	t.Setenv("ALLOW_PRIVATE_WEBHOOKS", "true")
 	pool := testutil.Database(t)
 	svc := NewWebhookService(pool)
 	ctx := context.Background()
@@ -143,6 +154,7 @@ func TestWebhookRetrySignatureAndClientErrors(t *testing.T) {
 	}
 }
 func TestHTTPAndSQLCronExecution(t *testing.T) {
+	t.Setenv("ALLOW_PRIVATE_WEBHOOKS", "true")
 	pool := testutil.Database(t)
 	ctx := context.Background()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

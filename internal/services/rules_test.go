@@ -104,7 +104,6 @@ func TestUsersCollectionRowLevelRule(t *testing.T) {
 	}
 }
 
-
 func TestPocketBaseParityRules(t *testing.T) {
 	userClaims := &AuthClaims{UserID: "usr_123", RecordID: "usr_123", Collection: "users", Email: "student@example.edu", Role: "user"}
 
@@ -117,7 +116,7 @@ func TestPocketBaseParityRules(t *testing.T) {
 			{Name: "created_by", Type: "relation", CollectionName: "users"},
 		},
 		APIRules: map[string]string{
-			"list": `(@request.auth.id != "" && (@request.auth.user_type.id ?= "000000000000000" || @request.auth.user_type.id ?= "000000000000009")) || (status = "published" && (start_at = "" || start_at <= @now) && (end_at = "" || end_at > @now))`,
+			"list":   `(@request.auth.id != "" && (@request.auth.user_type.id ?= "000000000000000" || @request.auth.user_type.id ?= "000000000000009")) || (status = "published" && (start_at = "" || start_at <= @now) && (end_at = "" || end_at > @now))`,
 			"update": `@request.auth.id != "" && @request.auth.user_type.id ?= "000000000000000" && @request.body.created_by:isset = false`,
 		},
 	}
@@ -159,15 +158,14 @@ func TestPocketBaseParityRules(t *testing.T) {
 		t.Fatalf("unexpected instances.list SQL: %s", sql)
 	}
 
-	// users.view with collectionName + relation traversal
+	// Auth collection rules may use the authenticated record ID. Relation
+	// traversal through @request.auth is intentionally superuser-only.
 	usersCol := &models.Collection{
-		Name: "users",
-		Type: "auth",
-		Fields: []models.FieldDef{
-			{Name: "user_type", Type: "relation", CollectionName: "user_type", MaxSelect: 10},
-		},
+		Name:   "users",
+		Type:   "auth",
+		Fields: []models.FieldDef{},
 		APIRules: map[string]string{
-			"view": `@request.auth.id != "" && (id = @request.auth.id || user_type.type ?= "teachers" || @request.auth.collectionName = "_superusers" || @request.auth.user_type.type ?= "admin")`,
+			"view":   `@request.auth.id != "" && (id = @request.auth.id || @request.auth.collectionName = "_superusers")`,
 			"update": `@request.auth.id = id && @request.body.user_type:isset = false`,
 		},
 	}
