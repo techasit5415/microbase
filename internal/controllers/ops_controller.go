@@ -1030,7 +1030,7 @@ func (h *OpsController) ApplyUpdate(c echo.Context) error {
 	if err != nil {
 		return response.Error(c, http.StatusBadGateway, "UPDATE_FAILED", err.Error())
 	}
-	if !req.DryRun && res.Updated && services.HasRestartHandler() {
+	if !req.DryRun && res.Updated && services.HasRestartHandler() && services.CanAutoRestart() {
 		res.Restarting = true
 		go func() {
 			time.Sleep(450 * time.Millisecond)

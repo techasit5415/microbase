@@ -7,6 +7,8 @@ import (
 	"syscall"
 )
 
+func CanAutoRestart() bool { return true }
+
 // RestartSelf replaces the current process image in-place with the updated binary (same PID).
 func RestartSelf() error {
 	exe, err := resolveRestartExecutable()

@@ -51,6 +51,10 @@ func main() {
 		_ = os.Remove(exe + ".old")
 	}
 	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "__restart-supervisor" {
+		runRestartSupervisor(args[1:])
+		return
+	}
 
 	// Quick top-level shorthands: -v / --version / version / --update / -h / --help
 	if len(args) > 0 {

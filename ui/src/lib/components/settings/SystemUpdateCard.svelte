@@ -117,7 +117,7 @@
 		const ok = await confirmAction({
 			title: `Update Microbase to ${target}?`,
 			description:
-				'Microbase will download the release archive, verify its SHA-256 checksum against checksums.txt, atomically replace the server binary, and automatically restart.',
+				'Microbase will download the release archive, verify its SHA-256 checksum against checksums.txt, atomically replace the server binary, and restart under a terminal-aware supervisor.',
 			confirmLabel: 'Update Now'
 		});
 		if (!ok) return;
