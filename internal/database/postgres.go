@@ -89,7 +89,16 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 		`DO $$
 		DECLARE r RECORD;
 		BEGIN
-			FOR r IN SELECT name FROM _collections WHERE type = 'auth' LOOP
+			FOR r IN
+				SELECT name
+				FROM _collections
+				WHERE type = 'auth'
+				  AND NOT EXISTS (
+					SELECT 1
+					FROM jsonb_array_elements(fields) AS field
+					WHERE field->>'name' = 'role'
+				  )
+			LOOP
 				EXECUTE format('ALTER TABLE %I DROP COLUMN IF EXISTS role', r.name);
 			END LOOP;
 		END $$;`,

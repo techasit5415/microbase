@@ -89,7 +89,7 @@ func (h *CollectionAuthController) Register(c echo.Context) error {
 	}
 
 	for k, v := range raw {
-		if k == "role" || (k == "verified" && (claims == nil || claims.Role != "superuser")) {
+		if k == "verified" && (claims == nil || claims.Role != "superuser") {
 			continue
 		}
 		if !allowed[k] || k == "id" || k == "email" || k == "password" || k == "password_hash" || k == "token_key" || v == nil {

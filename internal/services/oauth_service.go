@@ -542,7 +542,7 @@ func (s *OAuthService) syncExtraFields(ctx context.Context, authCollection, user
 		return
 	}
 	for col, val := range extra {
-		if !models.IsValidIdentifier(col) || col == "id" || col == "email" || col == "password" || col == "password_hash" || col == "role" || col == "token_key" || col == "verified" {
+		if !models.IsValidIdentifier(col) || col == "id" || col == "email" || col == "password" || col == "password_hash" || col == "token_key" || col == "verified" {
 			continue
 		}
 		_, _ = s.pool.Exec(ctx, fmt.Sprintf(`UPDATE "%s" SET "%s" = $2, updated_at = NOW() WHERE id::text = $1`, authCollection, col), userID, val)
