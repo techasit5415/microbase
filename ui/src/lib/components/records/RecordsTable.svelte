@@ -89,7 +89,7 @@
 		if (collection.type === 'system' || collection.type === 'view') {
 			return items.length > 0 ? Object.keys(items[0]) : ['id'];
 		}
-		if (collection.type === 'auth' || collection.name === 'users') {
+		if (collection.type === 'auth') {
 			const custom = (collection.fields ?? [])
 				.map((f) => f.name)
 				.filter((n) => !['id', 'email', 'verified', 'email_visibility', 'created_at', 'updated_at'].includes(n));

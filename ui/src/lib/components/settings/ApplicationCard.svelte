@@ -485,7 +485,7 @@
 									class="truncate rounded-[var(--radius)] bg-accent px-2.5 py-1.5 font-medium text-foreground"
 									style="font-size: var(--ui-sidebar-size);"
 								>
-									users
+									customers
 								</div>
 								<div
 									class="truncate rounded-[var(--radius)] px-2.5 py-1.5 text-muted-foreground"

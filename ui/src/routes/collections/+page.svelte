@@ -6,7 +6,7 @@
 	import { deleteCollection, listCollections } from '#lib/api/collections.ts';
 	import { deleteRecord, listRecords } from '#lib/api/records.ts';
 	import { deleteSystemRecord, listSystemTable } from '#lib/api/system.ts';
-	import { deleteSuperuser, deleteUser, listUsers } from '#lib/api/users.ts';
+	import { deleteSuperuser } from '#lib/api/users.ts';
 	import type { Collection, RecordRow } from '#lib/api/types.ts';
 	import { confirmAction } from '#lib/stores/confirm.svelte.ts';
 	import { toast } from '#lib/stores/toast.svelte.ts';
@@ -19,18 +19,6 @@
 	import RecordFormDialog from '#lib/components/records/RecordFormDialog.svelte';
 	import RecordsTable from '#lib/components/records/RecordsTable.svelte';
 	import RecordsToolbar from '#lib/components/records/RecordsToolbar.svelte';
-
-	const usersCollection: Collection = {
-		id: 0,
-		name: 'users',
-		type: 'auth',
-		fields: [
-			{ name: 'email', type: 'email', required: true, unique: true },
-			{ name: 'role', type: 'text' }
-		],
-		created_at: '',
-		updated_at: ''
-	};
 
 	const systemTables: Collection[] = [
 		{ id: -1, name: '_superusers', type: 'system', fields: [], created_at: '', updated_at: '' },
@@ -64,21 +52,14 @@
 	];
 
 	let userCollections = $state<Collection[]>([]);
-	let mainCollections = $derived.by(() => {
-		const dbUsers = userCollections.find((c) => c.name === 'users');
-		const authCol: Collection = dbUsers
-			? { ...dbUsers, type: 'auth' }
-			: usersCollection;
-		const others = userCollections
-			.filter((c) => c.name !== 'users')
-			.map((c) => ({ ...c, type: (c.type || 'base') as 'base' | 'view' | 'auth' }));
-		return [authCol, ...others];
-	});
+	let mainCollections = $derived(
+		userCollections.map((c) => ({ ...c, type: (c.type || 'base') as 'base' | 'view' | 'auth' }))
+	);
 	let allLookup = $derived([...mainCollections, ...systemTables]);
 
 	// Sync active collection directly from URL ?collection=...
-	let activeName = $derived(pageState.url.searchParams.get('collection') || 'users');
-	let activeCol = $derived(allLookup.find((c) => c.name === activeName) ?? usersCollection);
+	let activeName = $derived(pageState.url.searchParams.get('collection') || mainCollections[0]?.name || systemTables[0].name);
+	let activeCol = $derived(allLookup.find((c) => c.name === activeName) ?? systemTables[0]);
 
 	let items = $state<RecordRow[]>([]);
 	let currentPage = $state(1);
@@ -98,10 +79,7 @@
 
 	async function refreshCollections() {
 		try {
-			userCollections = (await listCollections()).map((c) => ({
-				...c,
-				type: c.name === 'users' ? 'auth' : (c.type || 'base')
-			}));
+			userCollections = await listCollections();
 		} catch (err) {
 			userCollections = [];
 			toast.error(err, 'Failed to load collections');
@@ -185,7 +163,7 @@
 			await deleteCollection(name);
 			toast.success(`Deleted collection "${name}"`);
 			await refreshCollections();
-			if (activeName === name) handleSelectCollection('users');
+			if (activeName === name) handleSelectCollection(mainCollections[0]?.name ?? systemTables[0].name);
 		} catch (err) {
 			toast.error(err);
 		}
@@ -202,9 +180,8 @@
 		});
 		if (!ok) return;
 		try {
-			if (activeCol.name === '_superusers') await deleteSuperuser(Number(id));
+			if (activeCol.name === '_superusers') await deleteSuperuser(id);
 			else if (activeCol.name === '_authOrigins' || activeCol.name === '_oauth_accounts') await deleteSystemRecord(activeCol.name, id);
-			else if (activeCol.type === 'auth') await deleteUser(id);
 			else await deleteRecord(activeCol.name, id);
 			toast.success('Record deleted');
 			await refreshRecords();
@@ -224,9 +201,8 @@
 		if (!ok) return;
 		try {
 			for (const id of ids) {
-				if (activeCol.name === '_superusers') await deleteSuperuser(Number(id));
+				if (activeCol.name === '_superusers') await deleteSuperuser(id);
 				else if (activeCol.name === '_authOrigins' || activeCol.name === '_oauth_accounts') await deleteSystemRecord(activeCol.name, id);
-				else if (activeCol.type === 'auth') await deleteUser(id);
 				else await deleteRecord(activeCol.name, id);
 			}
 			toast.success(`Deleted ${ids.length} records`);
@@ -337,7 +313,7 @@
 	allCollections={mainCollections}
 	onClose={() => (showColDrawer = false)}
 	onSaved={(col, isEdit) => {
-		const typed: Collection = { ...col, type: col.name === 'users' ? 'auth' : (col.type || 'base') };
+		const typed: Collection = { ...col, type: col.type || 'base' };
 		if (isEdit) {
 			userCollections = userCollections.map((c) => (c.name === typed.name ? typed : c));
 			toast.success(`Updated collection "${typed.name}"`);

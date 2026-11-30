@@ -175,7 +175,7 @@
 			if (editing) {
 				name = editing.name;
 				colType =
-					editing.name === 'users' || editing.type === 'auth'
+					editing.type === 'auth'
 						? 'auth'
 						: editing.type === 'view'
 							? 'view'
@@ -187,7 +187,7 @@
 				fields = editing.type === 'system'
 					? []
 					: (editing.fields ?? [])
-					.filter((f) => !(editing.name === 'users' && ['email', 'password', 'tokenKey', 'token_key', 'emailVisibility', 'email_visibility', 'verified'].includes(f.name)))
+					.filter((f) => !(editing.type === 'auth' && ['email', 'password', 'tokenKey', 'token_key', 'emailVisibility', 'email_visibility', 'verified'].includes(f.name)))
 					.map((f) => ({
 						...f,
 						original_name: f.name,

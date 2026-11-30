@@ -14,7 +14,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestAPIWorkflows(t *testing.T) {
@@ -75,22 +74,21 @@ func TestAPIWorkflows(t *testing.T) {
 	call("POST", "/api/superusers/login", `{"email":"root@test.local","password":"password123"}`, "", 200)
 	call("GET", "/api/collections", "", admin, 200)
 	call("POST", "/api/collections", `{"name":"bad-name"}`, admin, 400)
-	call("POST", "/api/collections", `{"name":"users","type":"auth"}`, admin, 201)
+	call("POST", "/api/collections", `{"name":"accounts","type":"auth","fields":[{"name":"name","type":"text"}],"api_rules":{"create":"public"}}`, admin, 201)
 	schema := `{"name":"articles","id_type":"text","fields":[{"name":"title","type":"text","required":true},{"name":"secret","type":"text","hidden":true},{"name":"owner","type":"text"},{"name":"meta","type":"json"},{"name":"embedding","type":"vector","dimension":2}],"api_rules":{"list":"owner = @request.auth.id","view":"owner = @request.auth.id","create":"auth","update":"owner = @request.auth.id","delete":"owner = @request.auth.id"},"indexes":[{"name":"idx_title","columns":["title"]}]}`
 	call("POST", "/api/collections", schema, admin, 201)
 	call("POST", "/api/collections", schema, admin, 409)
 	call("GET", "/api/collections/articles", "", admin, 200)
 	call("GET", "/api/collections/missing", "", admin, 404)
-	call("POST", "/api/auth/register", `{"email":"user@test.local","password":"password123","name":"Tester"}`, admin, 201)
-	login := call("POST", "/api/auth/login", `{"email":"user@test.local","password":"password123"}`, "", 200)
+	call("POST", "/api/collections/accounts/register", `{"email":"user@test.local","password":"password123","name":"Tester"}`, admin, 201)
+	login := call("POST", "/api/collections/accounts/auth-with-password", `{"email":"user@test.local","password":"password123"}`, "", 200)
 	if login == nil {
 		t.Fatal("login failed")
 	}
 	user := login["token"].(string)
-	uid := fmt.Sprint(login["user"].(map[string]any)["id"])
-	call("POST", "/api/auth/login", `{"email":"user@test.local","password":"wrong"}`, "", 401)
-	call("GET", "/api/auth/me", "", user, 200)
-	call("POST", "/api/auth/refresh", `{}`, user, 200)
+	uid := fmt.Sprint(login["record"].(map[string]any)["id"])
+	call("POST", "/api/collections/accounts/auth-with-password", `{"email":"user@test.local","password":"wrong"}`, "", 401)
+	call("POST", "/api/collections/accounts/auth-refresh", `{}`, user, 200)
 	call("GET", "/api/collections", "", user, 403)
 	record := call("POST", "/api/collections/articles/records", fmt.Sprintf(`{"title":"hello world","secret":"private","owner":%q,"meta":{"key":1},"embedding":[1,0]}`, uid), user, 201)
 	if record == nil {
@@ -175,21 +173,9 @@ func TestAPIWorkflows(t *testing.T) {
 	call("GET", "/api/auth/methods", "", "", 200)
 	call("GET", "/api/auth/oauth/missing", "", "", 404)
 	call("POST", "/api/auth/oauth/exchange", `{"code":"bad"}`, "", 400)
-	// Seed one-time tokens in this test cache, then verify consumption and DB changes.
-	store.Set(ctx, "verify:test", "user@test.local", time.Minute)
-	call("POST", "/api/auth/confirm-verification", `{"token":"test"}`, "", 200)
-	call("POST", "/api/auth/confirm-verification", `{"token":"test"}`, "", 400)
-	store.Set(ctx, "pwreset:test", "user@test.local", time.Minute)
-	call("POST", "/api/auth/confirm-password-reset", `{"token":"test","password":"changed123"}`, "", 200)
-	call("POST", "/api/auth/login", `{"email":"user@test.local","password":"changed123"}`, "", 200)
-	store.Set(ctx, "userotp:test", fmt.Sprintf(`{"user_id":"%s","email":"user@test.local","code":"123456"}`, uid), time.Minute)
-	call("POST", "/api/auth/auth-with-otp", `{"otp_id":"test","password":"000000"}`, "", 401)
-	call("POST", "/api/auth/auth-with-otp", `{"otp_id":"test","password":"123456"}`, "", 200)
-	call("POST", "/api/users/"+uid+"/impersonate", `{}`, admin, 200)
-	call("GET", "/api/users", "", admin, 200)
-	call("GET", "/api/users/"+uid, "", admin, 200)
-	call("PATCH", "/api/users/"+uid, `{"name":"Updated"}`, admin, 200)
-	call("DELETE", "/api/users/"+uid, "", admin, 200)
+	call("GET", "/api/collections/accounts/records", "", admin, 403)
+	call("PATCH", "/api/collections/accounts/records/"+uid, `{"name":"Updated"}`, admin, 200)
+	call("DELETE", "/api/collections/accounts/records/"+uid, "", admin, 200)
 	// Superuser lifecycle and last-admin protection.
 	second := call("POST", "/api/superusers", `{"email":"second@test.local","password":"password123"}`, admin, 201)
 	if second != nil {
@@ -232,7 +218,7 @@ func TestAPIWorkflows(t *testing.T) {
 	call("GET", "/api/collections/parents/records/not-an-integer", "", admin, 400)
 
 	// malformed JSON on routes must be rejected, not panic.
-	for _, p := range []string{"/api/collections", "/api/auth/login", "/api/webhooks", "/api/crons", "/api/sql", "/api/schema/import"} {
+	for _, p := range []string{"/api/collections", "/api/collections/accounts/auth-with-password", "/api/webhooks", "/api/crons", "/api/sql", "/api/schema/import"} {
 		call("POST", p, "{", admin, 400)
 	}
 }

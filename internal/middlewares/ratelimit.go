@@ -18,7 +18,7 @@ import (
 
 // RateLimitRule defines a per-prefix rate limit policy configurable from Settings.
 type RateLimitRule struct {
-	Label       string `json:"label"`        // Path prefix e.g. "/api/auth/login" or "/api/"
+	Label       string `json:"label"`        // Path prefix e.g. "/api/collections/:name/auth-with-password" or "/api/"
 	MaxRequests int    `json:"max_requests"` // Max requests per DurationSec window
 	DurationSec int    `json:"duration_sec"` // Window size in seconds
 }
@@ -33,9 +33,6 @@ var (
 	rlMu      sync.RWMutex
 	rlEnabled = true
 	rlRules   = []RateLimitRule{
-		{Label: "/api/auth/login", MaxRequests: 20, DurationSec: 60},
-		{Label: "/api/auth/auth-with-otp", MaxRequests: 10, DurationSec: 60},
-		{Label: "/api/auth/request-otp", MaxRequests: 10, DurationSec: 60},
 		{Label: "/api/superusers/login", MaxRequests: 15, DurationSec: 60},
 		{Label: "/api/superusers/setup", MaxRequests: 5, DurationSec: 60},
 		{Label: "/api/", MaxRequests: 120, DurationSec: 60},
@@ -167,6 +164,12 @@ func RateLimit(store cache.CacheStore, defaultLimit int, defaultWindow time.Dura
 				limit = 20
 				window = 60 * time.Second
 				matchedLabel = "/api/collections/*/auth-with-password"
+				bestLen = len(path)
+			}
+			if strings.HasPrefix(path, "/api/collections/") && strings.HasSuffix(path, "/register") {
+				limit = 10
+				window = 60 * time.Second
+				matchedLabel = "/api/collections/*/register"
 				bestLen = len(path)
 			}
 

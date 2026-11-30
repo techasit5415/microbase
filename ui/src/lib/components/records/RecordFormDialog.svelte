@@ -31,7 +31,7 @@
 	import { createRecord, listRecords, updateRecord } from '#lib/api/records.ts';
 	import { createSystemRecord, updateSystemRecord } from '#lib/api/system.ts';
 	import type { Collection, FieldDef, RecordRow } from '#lib/api/types.ts';
-	import { createSuperuser, createUser, listUsers, updateSuperuser, updateUser } from '#lib/api/users.ts';
+	import { createSuperuser, updateSuperuser } from '#lib/api/users.ts';
 	import RelationPickerModal, { type RelationOption } from '#lib/components/records/RelationPickerModal.svelte';
 	import Drawer from '#lib/components/ui/Drawer.svelte';
 	import Select from '#lib/components/ui/Select.svelte';
@@ -94,7 +94,6 @@
 	let menuOpen = $state(false);
 	let errorMsg = $state('');
 	let saving = $state(false);
-	let impersonateToken = $state('');
 	let initialSnapshot = $state('');
 
 	let isSuperuser = $derived(collection.name === '_superusers');
@@ -179,10 +178,7 @@
 		for (const f of fields) {
 			if (f.type !== 'relation' || !f.collection_name) continue;
 			try {
-				const res =
-					f.collection_name === 'users'
-						? await listUsers({ page: 1, perPage: 100 })
-						: await listRecords(f.collection_name, { page: 1, perPage: 100 });
+				const res = await listRecords(f.collection_name, { page: 1, perPage: 100 });
 				next[f.name] = (res.items ?? []).map((row) => ({
 					id: String(row.id ?? ''),
 					preview: extractRowPreview(row),
@@ -217,7 +213,6 @@
 			showPassword = false;
 			openRelationPicker = null;
 			errorMsg = '';
-			impersonateToken = '';
 			hoveredRelationTooltip = null;
 			initialSnapshot = untrack(() => buildSnapshot());
 			loadRelationChoices(collection.fields ?? []);
@@ -269,20 +264,6 @@
 		if (file) handleFileUpload(fieldName, file);
 	}
 
-	async function handleImpersonate() {
-		if (!editingRecord?.id) return;
-		try {
-			const res = await apiRequest<{ token: string }>(`/api/users/${editingRecord.id}/impersonate`, {
-				method: 'POST'
-			});
-			impersonateToken = res.token;
-			await navigator.clipboard?.writeText(res.token).catch(() => {});
-			toast.success('Impersonation JWT generated & copied to clipboard!');
-		} catch (err) {
-			toast.error(err);
-		}
-	}
-
 	function isImageUrl(u: string): boolean {
 		return /\.(png|jpe?g|gif|webp|svg)$/i.test(u);
 	}
@@ -313,7 +294,7 @@
 						return;
 					}
 				}
-				if (editingRecord && typeof editingRecord.id === 'number') {
+				if (editingRecord && (typeof editingRecord.id === 'number' || typeof editingRecord.id === 'string')) {
 					await updateSuperuser(editingRecord.id, {
 						email: email.trim(),
 						password: password || undefined
@@ -353,21 +334,19 @@
 					saving = false;
 					return;
 				}
-				if (editingRecord && (typeof editingRecord.id === 'number' || typeof editingRecord.id === 'string')) {
-					await updateUser(editingRecord.id, {
+				const authPayload = {
 						...(customPayload ?? {}),
 						email: email.trim(),
 						verified,
 						email_visibility: emailVisibility,
 						password: password || undefined
-					});
+					};
+				if (editingRecord && (typeof editingRecord.id === 'number' || typeof editingRecord.id === 'string')) {
+					await updateRecord(collection.name, editingRecord.id, authPayload);
 				} else {
-					await createUser({
-						...(customPayload ?? {}),
-						email: email.trim(),
-						password,
-						verified,
-						email_visibility: emailVisibility
+					await apiRequest(`/api/collections/${encodeURIComponent(collection.name)}/register`, {
+						method: 'POST',
+						body: JSON.stringify({ ...authPayload, password })
 					});
 				}
 			} else {
@@ -436,19 +415,6 @@
 					<div
 						class="absolute top-10 right-8 z-30 w-52 overflow-hidden rounded-lg border border-border bg-card py-1 text-xs shadow-lg"
 					>
-						{#if isAuth && !isSuperuser}
-							<button
-								type="button"
-								onclick={() => {
-									menuOpen = false;
-									handleImpersonate();
-								}}
-								class="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2 text-left text-foreground hover:bg-muted"
-							>
-								<KeyRound class="h-3.5 w-3.5 text-muted-foreground" />
-								<span>Impersonate</span>
-							</button>
-						{/if}
 						<button
 							type="button"
 							onclick={async () => {
@@ -490,18 +456,6 @@
 
 	<form onsubmit={handleSubmit} class="flex min-h-0 flex-1 flex-col">
 		<div class="flex-1 space-y-3.5 overflow-y-auto px-6 py-3">
-			{#if impersonateToken}
-				<div
-					transition:slide={{ duration: 160, easing: cubicOut }}
-					class="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs"
-				>
-					<div class="mb-1 font-semibold text-emerald-700 dark:text-emerald-400">
-						Impersonation JWT (copied):
-					</div>
-					<code class="block break-all font-mono text-xs">{impersonateToken}</code>
-				</div>
-			{/if}
-
 			<!-- id field (PocketBase style filled box) -->
 			<div class="rounded-[5px] bg-secondary/75 px-3.5 py-2.5 transition focus-within:bg-secondary focus-within:ring-2 focus-within:ring-foreground/15">
 				<label for="rec-id" class="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">

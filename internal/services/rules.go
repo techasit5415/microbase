@@ -21,7 +21,6 @@ func ruleAllowedFields(col *models.Collection) map[string]models.FieldDef {
 	}
 	if col.Type == "auth" {
 		allowed["email"] = models.FieldDef{Name: "email", Type: "email"}
-		allowed["role"] = models.FieldDef{Name: "role", Type: "text"}
 		allowed["verified"] = models.FieldDef{Name: "verified", Type: "bool"}
 		allowed["email_visibility"] = models.FieldDef{Name: "email_visibility", Type: "bool"}
 	}

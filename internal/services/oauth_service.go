@@ -471,7 +471,7 @@ func (s *OAuthService) findOrCreateUser(ctx context.Context, authCollection stri
 
 	var user models.User
 	err = tx.QueryRow(ctx, fmt.Sprintf(`
-		SELECT u.id::text, u.email, COALESCE(u.password_hash, ''), COALESCE(u.role, 'user'), u.created_at, u.updated_at
+		SELECT u.id::text, u.email, COALESCE(u.password_hash, ''), 'user', u.created_at, u.updated_at
 		FROM _oauth_accounts oa
 		JOIN "%s" u ON u.id::text = oa.user_id::text
 		WHERE oa.provider = $1 AND oa.provider_user_id = $2 AND oa.auth_collection = $3`, authCollection),
@@ -490,7 +490,7 @@ func (s *OAuthService) findOrCreateUser(ctx context.Context, authCollection stri
 
 	// Try matching an existing user by email first (supports migrated TEXT-ID users without touching id).
 	err = tx.QueryRow(ctx, fmt.Sprintf(`
-		SELECT id::text, email, COALESCE(password_hash, ''), COALESCE(role, 'user'), created_at, updated_at
+		SELECT id::text, email, COALESCE(password_hash, ''), 'user', created_at, updated_at
 		FROM "%s"
 		WHERE LOWER(email) = LOWER($1)
 		LIMIT 1`, authCollection),
@@ -503,7 +503,7 @@ func (s *OAuthService) findOrCreateUser(ctx context.Context, authCollection stri
 			INSERT INTO "%s" (id, email)
 			VALUES ($1, $2)
 			ON CONFLICT (email) DO UPDATE SET updated_at = NOW()
-			RETURNING id::text, email, COALESCE(password_hash, ''), COALESCE(role, 'user'), created_at, updated_at`, authCollection),
+			RETURNING id::text, email, COALESCE(password_hash, ''), 'user', created_at, updated_at`, authCollection),
 			newID, email,
 		).Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Role, &user.CreatedAt, &user.UpdatedAt)
 	}

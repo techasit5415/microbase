@@ -49,11 +49,7 @@ func (h *OpenAPIController) Spec(c echo.Context) error {
 	}
 
 	paths := map[string]any{
-		"/api/auth/methods":  map[string]any{"get": map[string]any{"summary": "List enabled auth methods", "tags": []string{"Auth"}}},
-		"/api/auth/register": map[string]any{"post": map[string]any{"summary": "Register user", "tags": []string{"Auth"}}},
-		"/api/auth/login":    map[string]any{"post": map[string]any{"summary": "Login user", "tags": []string{"Auth"}}},
-		"/api/auth/me":       map[string]any{"get": map[string]any{"summary": "Get current user", "tags": []string{"Auth"}}},
-		"/api/files":         map[string]any{"post": map[string]any{"summary": "Upload file", "tags": []string{"Storage"}}},
+		"/api/files": map[string]any{"post": map[string]any{"summary": "Upload file", "tags": []string{"Storage"}}},
 	}
 
 	claims := middlewares.GetAuthClaims(c)
@@ -71,6 +67,12 @@ func (h *OpenAPIController) Spec(c echo.Context) error {
 			"get":    map[string]any{"summary": "Get " + col.Name + " by ID", "tags": []string{col.Name}},
 			"patch":  map[string]any{"summary": "Update " + col.Name, "tags": []string{col.Name}},
 			"delete": map[string]any{"summary": "Delete " + col.Name, "tags": []string{col.Name}},
+		}
+		if col.Type == "auth" {
+			basePath := fmt.Sprintf("/api/collections/%s", col.Name)
+			paths[basePath+"/register"] = map[string]any{"post": map[string]any{"summary": "Register " + col.Name, "tags": []string{col.Name}}}
+			paths[basePath+"/auth-with-password"] = map[string]any{"post": map[string]any{"summary": "Authenticate " + col.Name, "tags": []string{col.Name}}}
+			paths[basePath+"/auth-refresh"] = map[string]any{"post": map[string]any{"summary": "Refresh " + col.Name + " token", "tags": []string{col.Name}}}
 		}
 	}
 

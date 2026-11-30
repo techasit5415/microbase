@@ -212,7 +212,6 @@ func ParsePocketBaseSchema(raw []byte) (models.SchemaExport, error) {
 		"emailVisibility":  true,
 		"email_visibility": true,
 		"verified":         true,
-		"role":             true,
 	}
 
 	collections := make([]models.CreateCollectionRequest, 0, len(pbCols))

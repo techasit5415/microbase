@@ -110,7 +110,7 @@
 		if (!col) return [];
 		const list: Array<{ name: string; type: string; target?: string }> = [{ name: 'id', type: 'id' }];
 		const seen = new Set<string>(['id']);
-		if (col.type === 'auth' || col.name === 'users') {
+		if (col.type === 'auth') {
 			for (const sys of [
 				{ name: 'email', type: 'email' },
 				{ name: 'role', type: 'text' },

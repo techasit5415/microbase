@@ -141,9 +141,6 @@ func (s *RecordService) Create(ctx context.Context, colName string, data models.
 	}
 	allowed := allowedFieldMap(col)
 	if col.Type == "auth" && (claims == nil || claims.Role != "superuser") {
-		if _, ok := data["role"]; ok {
-			return nil, ErrForbidden
-		}
 		if _, ok := data["verified"]; ok {
 			return nil, ErrForbidden
 		}
@@ -242,15 +239,35 @@ func (s *RecordService) Update(ctx context.Context, colName string, rawID string
 	}
 	allowed := allowedFieldMap(col)
 	if col.Type == "auth" && (claims == nil || claims.Role != "superuser") {
-		if _, ok := data["role"]; ok {
-			return nil, ErrForbidden
-		}
 		if _, ok := data["verified"]; ok {
 			return nil, ErrForbidden
 		}
 	}
 	if data == nil {
 		data = models.Record{}
+	}
+	// Passwords are never a regular schema field.  A superuser may reset an
+	// auth-record password through the generic record endpoint; store only an
+	// Argon2 hash and rotate token_key to invalidate existing sessions.
+	if col.Type == "auth" {
+		if rawPassword, supplied := data["password"]; supplied {
+			if claims == nil || claims.Role != "superuser" {
+				return nil, ErrForbidden
+			}
+			password, ok := rawPassword.(string)
+			if !ok || len(password) < 8 {
+				return nil, fmt.Errorf("%w: password must be at least 8 characters", ErrInvalidInput)
+			}
+			hash, hashErr := HashPassword(password)
+			if hashErr != nil {
+				return nil, hashErr
+			}
+			delete(data, "password")
+			data["password_hash"] = hash
+			data["token_key"] = GenerateFromPattern("[a-zA-Z0-9]{50}")
+			allowed["password_hash"] = models.FieldDef{Name: "password_hash", Type: "text"}
+			allowed["token_key"] = models.FieldDef{Name: "token_key", Type: "text"}
+		}
 	}
 	// Autodate fields are strictly server-managed: strip any client-supplied value,
 	// preserve create-only autodate fields, and refresh on_update fields automatically.
@@ -280,7 +297,6 @@ func (s *RecordService) Update(ctx context.Context, colName string, rawID string
 		}
 		// Re-enforce protected fields after hook mutations for non-superusers.
 		if col.Type == "auth" && (claims == nil || claims.Role != "superuser") {
-			delete(data, "role")
 			delete(data, "verified")
 		}
 	}

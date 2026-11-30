@@ -175,7 +175,7 @@
 										title="Open {col.name} API rules"
 										class="flex w-full shrink-0 cursor-pointer items-center gap-2.5 text-left text-sm text-foreground hover:underline sm:w-52"
 									>
-										{#if col.type === 'auth' || col.name === 'users' || col.name === '_superusers'}
+										{#if col.type === 'auth' || col.name === '_superusers'}
 											<Users class="h-4 w-4 shrink-0 text-muted-foreground" />
 										{:else if col.type === 'view'}
 											<Table2 class="h-4 w-4 shrink-0 text-muted-foreground" />

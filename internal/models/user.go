@@ -2,7 +2,7 @@ package models
 
 import "time"
 
-// User represents a registered account stored in users.
+// User represents an authenticated account record.
 type User struct {
 	ID           string    `json:"id"`
 	Email        string    `json:"email"`
@@ -12,13 +12,13 @@ type User struct {
 	UpdatedAt    time.Time `json:"updated_at"`
 }
 
-// RegisterRequest is the payload accepted by POST /api/auth/register.
+// RegisterRequest is the payload accepted by an auth collection register endpoint.
 type RegisterRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
 }
 
-// LoginRequest is the payload accepted by POST /api/auth/login.
+// LoginRequest is the payload accepted by a password login endpoint.
 type LoginRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`

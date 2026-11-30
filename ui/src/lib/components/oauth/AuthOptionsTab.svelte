@@ -164,7 +164,7 @@
 					Email & Password sign-in using <code class="rounded bg-muted px-1 py-0.5">Argon2id</code> +
 					<code class="rounded bg-muted px-1 py-0.5">HS256 JWT</code>.
 					<div class="mt-2 font-mono text-xs">
-						POST /api/auth/register &middot; POST /api/auth/login &middot; GET /api/auth/me
+						POST /api/collections/:name/register &middot; POST /api/collections/:name/auth-with-password
 					</div>
 				</div>
 			{/if}
@@ -302,7 +302,7 @@
 										{#if editingProvider.name === 'oidc'}
 											<div>
 												<label for="oa-profile-url" class="mb-1 block text-xs font-medium">Profile API URL</label>
-												<input id="oa-profile-url" type="text" bind:value={profileApiUrl} placeholder="https://accounts.example.com/profile/{email}" class="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none focus:border-ring" />
+											<input id="oa-profile-url" type="text" bind:value={profileApiUrl} placeholder={'https://accounts.example.com/profile/{email}'} class="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none focus:border-ring" />
 											</div>
 											<div>
 												<label for="oa-profile-key" class="mb-1 block text-xs font-medium">API Key</label>

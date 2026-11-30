@@ -89,7 +89,7 @@ func (h *CollectionAuthController) Register(c echo.Context) error {
 	}
 
 	for k, v := range raw {
-		if (k == "role" || k == "verified") && (claims == nil || claims.Role != "superuser") {
+		if k == "role" || (k == "verified" && (claims == nil || claims.Role != "superuser")) {
 			continue
 		}
 		if !allowed[k] || k == "id" || k == "email" || k == "password" || k == "password_hash" || k == "token_key" || v == nil {
@@ -194,11 +194,7 @@ func (h *CollectionAuthController) AuthWithPassword(c echo.Context) error {
 		return response.Error(c, http.StatusUnauthorized, "INVALID_CREDENTIALS", "invalid email or password")
 	}
 
-	role := "user"
-	if r, ok := rec["role"].(string); ok && r != "" {
-		role = r
-	}
-	token, err := h.auth.GenerateCollectionToken(col.Name, fmt.Sprint(rec["id"]), email, role)
+	token, err := h.auth.GenerateCollectionToken(col.Name, fmt.Sprint(rec["id"]), email, "user")
 	if err != nil {
 		return response.Error(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
 	}
@@ -218,11 +214,11 @@ func (h *CollectionAuthController) AuthRefresh(c echo.Context) error {
 	if claims.Collection != col.Name || claims.RecordID == "" || col.Type != "auth" {
 		return response.Error(c, http.StatusUnauthorized, "UNAUTHORIZED", "invalid collection session")
 	}
-	var email, role string
-	if err := h.pool.QueryRow(c.Request().Context(), fmt.Sprintf(`SELECT email, role FROM "%s" WHERE id::text = $1`, authTableName(col)), claims.RecordID).Scan(&email, &role); err != nil {
+	var email string
+	if err := h.pool.QueryRow(c.Request().Context(), fmt.Sprintf(`SELECT email FROM "%s" WHERE id::text = $1`, authTableName(col)), claims.RecordID).Scan(&email); err != nil {
 		return response.Error(c, http.StatusUnauthorized, "UNAUTHORIZED", "account not found")
 	}
-	claims.Email, claims.Role = email, role
+	claims.Email, claims.Role = email, "user"
 	idStr := claims.RecordID
 	if idStr == "" {
 		idStr = fmt.Sprint(claims.UserID)

@@ -2,7 +2,6 @@ import type { FieldDef, IndexDef } from '#lib/api/types.ts';
 
 const IDENT_RE = /^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/;
 const RESERVED_COLLECTIONS = new Set([
-	'users',
 	'superusers',
 	'system',
 	'logs',

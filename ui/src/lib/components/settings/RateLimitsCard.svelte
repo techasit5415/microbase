@@ -125,7 +125,7 @@
 			</div>
 			{#each rules as rule, i (i)}
 				<div class="grid grid-cols-1 items-center gap-2 rounded-md border border-border bg-background/60 p-2.5 sm:grid-cols-12">
-					<input type="text" bind:value={rule.label} placeholder="/api/auth/login" class="rounded border border-input bg-card px-2.5 py-1.5 font-mono text-xs outline-none focus:border-ring sm:col-span-6" />
+					<input type="text" bind:value={rule.label} placeholder="/api/collections/:name/auth-with-password" class="rounded border border-input bg-card px-2.5 py-1.5 font-mono text-xs outline-none focus:border-ring sm:col-span-6" />
 					<input type="number" min="1" bind:value={rule.max_requests} placeholder="Max req" class="rounded border border-input bg-card px-2.5 py-1.5 font-mono text-xs outline-none focus:border-ring sm:col-span-2" />
 					<input type="number" min="1" bind:value={rule.duration_sec} placeholder="Sec" class="rounded border border-input bg-card px-2.5 py-1.5 font-mono text-xs outline-none focus:border-ring sm:col-span-3" />
 					<div class="flex justify-end sm:col-span-1">

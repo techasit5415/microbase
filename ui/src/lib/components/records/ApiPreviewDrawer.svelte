@@ -43,7 +43,7 @@
 	let copied = $state(false);
 
 	let origin = $derived(typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000');
-	let isAuth = $derived(collection.type === 'auth' || collection.name === 'users' || collection.name === '_superusers');
+	let isAuth = $derived(collection.type === 'auth' || collection.name === '_superusers');
 	let isView = $derived(collection.type === 'view');
 
 	$effect(() => {
@@ -87,7 +87,7 @@
 		if (isAuth) {
 			rec.email = 'user@example.com';
 			rec.role = collection.name === '_superusers' ? 'superuser' : 'user';
-			if (collection.name === 'users') rec.verified = true;
+			if (collection.type === 'auth') rec.verified = true;
 		}
 		for (const f of collection.fields ?? []) {
 			if (f.hidden) continue;
@@ -109,7 +109,7 @@
 		if (collection.name === '_superusers') {
 			return { email: 'admin@example.com', password: 'supersecretpassword' };
 		}
-		if (collection.name === 'users') {
+		if (collection.type === 'auth') {
 			return { email: 'user@example.com', password: 'password123' };
 		}
 		const body: Record<string, unknown> = {};
@@ -139,7 +139,7 @@
 		lines.push(`  id: ${collection.id_type === 'text' ? 'string' : 'number'};`);
 		if (isAuth) {
 			lines.push('  email: string;');
-			if (collection.name === 'users') {
+			if (collection.type === 'auth') {
 				lines.push('  verified: boolean;');
 				lines.push('  email_visibility: boolean;');
 			}
@@ -182,9 +182,7 @@
 	}
 
 	let baseEndpoint = $derived(
-		collection.name === 'users'
-			? '/api/users'
-			: collection.name === '_superusers'
+		collection.name === '_superusers'
 				? '/api/superusers'
 				: `/api/collections/${collection.name}/records`
 	);
@@ -251,7 +249,7 @@
 					resp200: { data: rec }
 				};
 			case 'create': {
-				const createPath = col === 'users' ? '/api/auth/register' : baseEndpoint;
+				const createPath = collection.type === 'auth' ? `/api/collections/${col}/register` : baseEndpoint;
 				return {
 					title: `Create (${col})`,
 					desc: `Create a new ${col} record. Any text field or text ID with an Autogenerate pattern is filled automatically when omitted.`,
@@ -337,7 +335,7 @@
 					resp200: { data: { password: { enabled: true }, oauth2: { enabled: true, providers: [{ name: 'discord', display_name: 'Discord', auth_url: '/api/auth/oauth/discord' }] } } }
 				};
 			case 'auth-password': {
-				const loginPath = col === '_superusers' ? '/api/superusers/login' : '/api/auth/login';
+				const loginPath = col === '_superusers' ? '/api/superusers/login' : `/api/collections/${col}/auth-with-password`;
 				return {
 					title: `Auth with Password (${col})`,
 					desc: 'Authenticate with email and password to receive a Bearer JWT token.',
@@ -391,13 +389,13 @@
 					title: 'Auth Refresh',
 					desc: 'Issues a fresh Bearer JWT token for the currently authenticated user.',
 					method: 'POST',
-					path: '/api/auth/refresh',
+					path: `/api/collections/${col}/auth-refresh`,
 					authNote: 'Requires Authorization: Bearer TOKEN',
 					paramTitle: 'Headers',
 					params: [{ name: 'Authorization', type: 'String', required: true, desc: 'Bearer <current_jwt>' }],
-					js: `const res = await fetch('${origin}/api/auth/refresh', {\n  method: 'POST',\n  headers: { Authorization: 'Bearer YOUR_TOKEN' }\n});`,
-					curl: `curl -X POST "${origin}/api/auth/refresh" -H "Authorization: Bearer YOUR_TOKEN"`,
-					go: `// POST ${origin}/api/auth/refresh`,
+					js: `const res = await fetch('${origin}/api/collections/${col}/auth-refresh', {\n  method: 'POST',\n  headers: { Authorization: 'Bearer YOUR_TOKEN' }\n});`,
+					curl: `curl -X POST "${origin}/api/collections/${col}/auth-refresh" -H "Authorization: Bearer YOUR_TOKEN"`,
+					go: `// POST ${origin}/api/collections/${col}/auth-refresh`,
 					resp200: { data: { token: 'eyJhbGciOiJIUzI1NiIs...', user: rec } }
 				};
 			case 'auth-verify':

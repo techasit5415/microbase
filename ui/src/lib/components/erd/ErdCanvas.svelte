@@ -58,7 +58,7 @@
 				pk: true
 			}
 		];
-		if (col.type === 'auth' || col.name === 'users') {
+		if (col.type === 'auth') {
 			rows.push({ name: 'email', type: 'text', system: true });
 			rows.push({ name: 'role', type: 'text', system: true });
 		}

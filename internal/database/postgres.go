@@ -83,6 +83,16 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 		`ALTER TABLE _collections ADD COLUMN IF NOT EXISTS view_query TEXT NOT NULL DEFAULT '';`,
 		`ALTER TABLE _collections ADD COLUMN IF NOT EXISTS id_type TEXT NOT NULL DEFAULT 'text';`,
 		`ALTER TABLE _collections ADD COLUMN IF NOT EXISTS id_autogenerate_pattern TEXT NOT NULL DEFAULT '';`,
+		// `role` used to be injected into every auth collection.  It was a
+		// legacy `users` contract, not a system field.  Auth collection roles
+		// now belong in an explicitly-created application field and API rules.
+		`DO $$
+		DECLARE r RECORD;
+		BEGIN
+			FOR r IN SELECT name FROM _collections WHERE type = 'auth' LOOP
+				EXECUTE format('ALTER TABLE %I DROP COLUMN IF EXISTS role', r.name);
+			END LOOP;
+		END $$;`,
 		`CREATE TABLE IF NOT EXISTS _oauth_providers (
 			name          TEXT PRIMARY KEY,
 			display_name  TEXT NOT NULL,

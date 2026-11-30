@@ -65,7 +65,7 @@ func TestOpsAndSettingsControllersFull(t *testing.T) {
 	}
 	if rec := doJSON("PUT", "/settings/ratelimits", map[string]any{
 		"enabled": true,
-		"rules":   []map[string]any{{"label": "/api/auth/login", "max_requests": 20, "duration": 60}},
+		"rules":   []map[string]any{{"label": "/api/collections/:name/auth-with-password", "max_requests": 20, "duration": 60}},
 	}); rec.Code != 200 {
 		t.Fatalf("UpdateRateLimits: %d %s", rec.Code, rec.Body.String())
 	}
