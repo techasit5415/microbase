@@ -169,6 +169,7 @@ func (s *SuperuserService) Login(ctx context.Context, req models.LoginRequest) (
 		FROM _superusers WHERE email = $1`, email,
 	).Scan(&u.ID, &u.Email, &u.PasswordHash, &u.CreatedAt, &u.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
+		VerifyDummyPassword(req.Password)
 		return nil, ErrInvalidCredentials
 	}
 	if err != nil {

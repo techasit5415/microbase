@@ -7,9 +7,29 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"golang.org/x/crypto/argon2"
 )
+
+var (
+	dummyHashOnce sync.Once
+	dummyArgon2   string
+)
+
+// VerifyDummyPassword performs a full Argon2id key derivation against a random startup hash
+// so login attempts for non-existent emails take the same CPU time as existing accounts (mitigates timing enumeration).
+func VerifyDummyPassword(password string) {
+	dummyHashOnce.Do(func() {
+		h, err := HashPassword("microbase-dummy-timing-guard-password")
+		if err == nil {
+			dummyArgon2 = h
+		}
+	})
+	if dummyArgon2 != "" {
+		_, _ = VerifyPassword(password, dummyArgon2)
+	}
+}
 
 const (
 	argonTime    = 1

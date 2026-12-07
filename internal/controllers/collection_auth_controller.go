@@ -79,25 +79,43 @@ func (h *CollectionAuthController) Register(c echo.Context) error {
 		idx++
 	}
 
-	allowed := make(map[string]bool, len(col.Fields)+2)
+	allowed := make(map[string]models.FieldDef, len(col.Fields)+2)
 	for _, f := range col.Fields {
-		allowed[f.Name] = true
+		allowed[f.Name] = f
+		if f.Type == "text" && f.AutogeneratePattern != "" {
+			if val, exists := raw[f.Name]; !exists || val == nil || strings.TrimSpace(fmt.Sprint(val)) == "" {
+				raw[f.Name] = services.GenerateFromPattern(f.AutogeneratePattern)
+			}
+		}
+		if f.Type == "autodate" {
+			delete(raw, f.Name)
+		}
+		if f.Required && f.Type != "autodate" {
+			if val, exists := raw[f.Name]; !exists || val == nil || (f.Type == "text" && strings.TrimSpace(fmt.Sprint(val)) == "") {
+				return response.Error(c, http.StatusBadRequest, "INVALID_INPUT", fmt.Sprintf("field %q is required", f.Name))
+			}
+		}
 	}
-	allowed["email_visibility"] = true
+	allowed["email_visibility"] = models.FieldDef{Name: "email_visibility", Type: "boolean"}
 	if claims != nil && claims.Role == "superuser" {
-		allowed["verified"] = true
+		allowed["verified"] = models.FieldDef{Name: "verified", Type: "boolean"}
 	}
 
 	for k, v := range raw {
 		if k == "verified" && (claims == nil || claims.Role != "superuser") {
 			continue
 		}
-		if !allowed[k] || k == "id" || k == "email" || k == "password" || k == "password_hash" || k == "token_key" || v == nil {
+		fieldDef, isAllowed := allowed[k]
+		if !isAllowed || k == "id" || k == "email" || k == "password" || k == "password_hash" || k == "token_key" || v == nil {
 			continue
+		}
+		coerced, coerceErr := services.CoerceFieldValue(fieldDef, v)
+		if coerceErr != nil {
+			return response.Error(c, http.StatusBadRequest, "INVALID_INPUT", coerceErr.Error())
 		}
 		cols = append(cols, fmt.Sprintf(`"%s"`, k))
 		placeholders = append(placeholders, fmt.Sprintf("$%d", idx))
-		args = append(args, v)
+		args = append(args, coerced)
 		idx++
 	}
 
@@ -171,6 +189,7 @@ func (h *CollectionAuthController) AuthWithPassword(c echo.Context) error {
 	defer rows.Close()
 
 	if !rows.Next() {
+		services.VerifyDummyPassword(req.Password)
 		return response.Error(c, http.StatusUnauthorized, "INVALID_CREDENTIALS", "invalid email or password")
 	}
 	descs := rows.FieldDescriptions()

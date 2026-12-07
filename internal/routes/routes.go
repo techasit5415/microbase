@@ -100,7 +100,7 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 		colAuthCtrl := controllers.NewCollectionAuthController(pool, colService, authService)
 		superCtrl := controllers.NewSuperuserController(superService)
 		oauthCtrl := controllers.NewOAuthController(oauthService)
-		realtimeCtrl := controllers.NewRealtimeController(hub, recService, colService)
+		realtimeCtrl := controllers.NewRealtimeController(hub, recService, colService, authService)
 		var savedS3 *storage.S3Config
 		if cfg != nil && cfg.S3.Managed {
 			savedS3 = &storage.S3Config{

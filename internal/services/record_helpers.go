@@ -61,6 +61,11 @@ func formatVectorLiteral(vec []float64) string {
 	return "[" + strings.Join(parts, ",") + "]"
 }
 
+// CoerceFieldValue validates a raw JSON value against FieldDef constraints and coerces it for PostgreSQL storage.
+func CoerceFieldValue(field models.FieldDef, raw any) (any, error) {
+	return coerceInputValue(field, raw)
+}
+
 // coerceInputValue prepares an incoming JSON value for its target PostgreSQL column type
 // and enforces server-side FieldDef schema constraints (select Values, Min/Max, Pattern, OnlyInt, Domains).
 func coerceInputValue(field models.FieldDef, raw any) (any, error) {

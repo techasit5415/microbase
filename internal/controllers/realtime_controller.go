@@ -18,11 +18,16 @@ type RealtimeController struct {
 	hub         *realtime.Hub
 	records     *services.RecordService
 	collections *services.CollectionService
+	auth        *services.AuthService
 }
 
 // NewRealtimeController constructs a RealtimeController.
-func NewRealtimeController(hub *realtime.Hub, records *services.RecordService, collections *services.CollectionService) *RealtimeController {
-	return &RealtimeController{hub: hub, records: records, collections: collections}
+func NewRealtimeController(hub *realtime.Hub, records *services.RecordService, collections *services.CollectionService, auth ...*services.AuthService) *RealtimeController {
+	var authSvc *services.AuthService
+	if len(auth) > 0 {
+		authSvc = auth[0]
+	}
+	return &RealtimeController{hub: hub, records: records, collections: collections, auth: authSvc}
 }
 
 // Stream handles GET /api/realtime?collection=<optional>.
@@ -58,6 +63,14 @@ func (h *RealtimeController) Stream(c echo.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-heartbeat.C:
+			if claims := middlewares.GetAuthClaims(c); claims != nil {
+				if claims.ExpiresAt != nil && time.Now().After(claims.ExpiresAt.Time) {
+					return nil
+				}
+				if h.auth != nil && h.auth.VerifySession(ctx, claims) != nil {
+					return nil
+				}
+			}
 			fmt.Fprint(w, ": ping\n\n")
 			flusher.Flush()
 		case evt, open := <-events:
@@ -69,6 +82,14 @@ func (h *RealtimeController) Stream(c echo.Context) error {
 				continue
 			}
 			claims := middlewares.GetAuthClaims(c)
+			if claims != nil {
+				if claims.ExpiresAt != nil && time.Now().After(claims.ExpiresAt.Time) {
+					return nil
+				}
+				if h.auth != nil && h.auth.VerifySession(ctx, claims) != nil {
+					return nil
+				}
+			}
 			var rec models.Record
 			switch v := evt.Record.(type) {
 			case models.Record:
