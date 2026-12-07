@@ -69,6 +69,7 @@ type oauthStatePayload struct {
 	Provider       string `json:"provider"`
 	RedirectTo     string `json:"redirect_to,omitempty"`
 	AuthCollection string `json:"auth_collection"`
+	CodeVerifier   string `json:"code_verifier,omitempty"`
 }
 
 // OAuthCallbackResult contains either a direct AuthResponse or a redirect URL with one-time code.
@@ -304,13 +305,18 @@ func (s *OAuthService) StartAuth(ctx context.Context, providerName, callbackURL,
 	}
 
 	state := generateRandomHex(16)
+	verifier := oauth2Verifier()
 	payload, _ := json.Marshal(oauthStatePayload{
 		Provider:       providerName,
 		RedirectTo:     redirectTo,
 		AuthCollection: authCollection,
+		CodeVerifier:   verifier,
 	})
 	if err := s.cache.Set(ctx, oauthStateKey(state), string(payload), oauthStateTTL); err != nil {
 		return "", fmt.Errorf("store oauth state: %w", err)
+	}
+	if pkceProv, ok := prov.(oauth.PKCEProvider); ok {
+		return pkceProv.AuthURLWithPKCE(state, verifier), nil
 	}
 	return prov.AuthURL(state), nil
 }
@@ -342,7 +348,12 @@ func (s *OAuthService) HandleCallback(ctx context.Context, providerName, code, s
 		return nil, err
 	}
 
-	extUser, err := prov.ExchangeUser(ctx, code)
+	var extUser *oauth.ExternalUser
+	if pkceProv, ok := prov.(oauth.PKCEProvider); ok && stateData.CodeVerifier != "" {
+		extUser, err = pkceProv.ExchangeUserWithPKCE(ctx, code, stateData.CodeVerifier)
+	} else {
+		extUser, err = prov.ExchangeUser(ctx, code)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -489,23 +500,49 @@ func (s *OAuthService) findOrCreateUser(ctx context.Context, authCollection stri
 	}
 
 	// Try matching an existing user by email first (supports migrated TEXT-ID users without touching id).
-	err = tx.QueryRow(ctx, fmt.Sprintf(`
-		SELECT id::text, email, COALESCE(password_hash, ''), 'user', created_at, updated_at
-		FROM "%s"
-		WHERE LOWER(email) = LOWER($1)
-		LIMIT 1`, authCollection),
-		email,
-	).Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Role, &user.CreatedAt, &user.UpdatedAt)
+	// SECURITY (MB-04): Refuse automatic account linking if the external IdP explicitly reports email_verified == false,
+	// or if the email is a synthetic fallback (<sub@oidc.local>), preventing Pre-Account Takeover.
+	if ext.EmailVerified != nil && !*ext.EmailVerified {
+		return nil, fmt.Errorf("%w: external oauth account email is not verified", ErrForbidden)
+	}
+	err = pgx.ErrNoRows
+	if !strings.HasSuffix(email, "@oidc.local") {
+		err = tx.QueryRow(ctx, fmt.Sprintf(`
+			SELECT id::text, email, COALESCE(password_hash, ''), 'user', created_at, updated_at
+			FROM "%s"
+			WHERE LOWER(email) = LOWER($1)
+			LIMIT 1`, authCollection),
+			email,
+		).Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Role, &user.CreatedAt, &user.UpdatedAt)
+		// If an existing password-backed account exists and the OIDC provider did NOT confirm email_verified=true,
+		// refuse silent takeover of the pre-existing account unless already linked in _oauth_accounts.
+		if err == nil && user.PasswordHash != "" && (ext.EmailVerified == nil || !*ext.EmailVerified) {
+			return nil, fmt.Errorf("%w: cannot auto-link existing account without verified email claim from provider", ErrForbidden)
+		}
+	}
 
 	if errors.Is(err, pgx.ErrNoRows) {
 		newID := GenerateFromPattern("[a-z0-9]{15}")
-		err = tx.QueryRow(ctx, fmt.Sprintf(`
-			INSERT INTO "%s" (id, email)
-			VALUES ($1, $2)
-			ON CONFLICT (email) DO UPDATE SET updated_at = NOW()
-			RETURNING id::text, email, COALESCE(password_hash, ''), 'user', created_at, updated_at`, authCollection),
-			newID, email,
-		).Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Role, &user.CreatedAt, &user.UpdatedAt)
+		newTokenKey := GenerateFromPattern("[a-zA-Z0-9]{50}")
+		var hasTokenKeyCol bool
+		_ = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 AND column_name = 'token_key')`, authCollection).Scan(&hasTokenKeyCol)
+		if hasTokenKeyCol {
+			err = tx.QueryRow(ctx, fmt.Sprintf(`
+				INSERT INTO "%s" (id, email, token_key)
+				VALUES ($1, $2, $3)
+				ON CONFLICT (email) DO UPDATE SET updated_at = NOW()
+				RETURNING id::text, email, COALESCE(password_hash, ''), 'user', created_at, updated_at`, authCollection),
+				newID, email, newTokenKey,
+			).Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Role, &user.CreatedAt, &user.UpdatedAt)
+		} else {
+			err = tx.QueryRow(ctx, fmt.Sprintf(`
+				INSERT INTO "%s" (id, email)
+				VALUES ($1, $2)
+				ON CONFLICT (email) DO UPDATE SET updated_at = NOW()
+				RETURNING id::text, email, COALESCE(password_hash, ''), 'user', created_at, updated_at`, authCollection),
+				newID, email,
+			).Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Role, &user.CreatedAt, &user.UpdatedAt)
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("upsert oauth user: %w", err)
@@ -535,6 +572,11 @@ func generateRandomHex(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+func oauth2Verifier() string {
+	// 32 random bytes -> 64 hex chars (valid RFC 7636 PKCE code_verifier length 43..128).
+	return generateRandomHex(32)
 }
 
 func (s *OAuthService) syncExtraFields(ctx context.Context, authCollection, userID string, extra map[string]any) {

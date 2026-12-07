@@ -108,14 +108,37 @@ func (s *AuthService) ParseToken(v string) (*AuthClaims, error) {
 	return c, nil
 }
 func (s *AuthService) GenerateFileToken(c *AuthClaims) (string, error) {
-	if c == nil {
+	if c == nil || len(s.jwtSecret) == 0 {
 		return "", ErrInvalidToken
 	}
 	n := time.Now()
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sub": c.RecordID, "email": c.Email, "role": c.Role, "scope": "file", "iat": n.Unix(), "exp": n.Add(2 * time.Minute).Unix()}).SignedString(s.jwtSecret)
+	sub := c.RecordID
+	if sub == "" {
+		sub = c.UserID
+	}
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, AuthClaims{
+		Scope:      "file",
+		UserID:     c.UserID,
+		RecordID:   c.RecordID,
+		Collection: c.Collection,
+		Email:      c.Email,
+		Role:       c.Role,
+		TokenKey:   c.TokenKey,
+		RegisteredClaims: jwt.RegisteredClaims{
+			Subject:   sub,
+			IssuedAt:  jwt.NewNumericDate(n),
+			ExpiresAt: jwt.NewNumericDate(n.Add(2 * time.Minute)),
+		},
+	}).SignedString(s.jwtSecret)
 }
 func (s *AuthService) ValidateFileToken(v string) (*AuthClaims, error) {
-	t, e := jwt.Parse(v, func(t *jwt.Token) (any, error) {
+	return s.ValidateFileTokenWithContext(context.Background(), v)
+}
+func (s *AuthService) ValidateFileTokenWithContext(ctx context.Context, v string) (*AuthClaims, error) {
+	if len(s.jwtSecret) == 0 {
+		return nil, ErrMissingJWTSecret
+	}
+	t, e := jwt.ParseWithClaims(v, &AuthClaims{}, func(t *jwt.Token) (any, error) {
 		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, ErrInvalidToken
 		}
@@ -124,9 +147,12 @@ func (s *AuthService) ValidateFileToken(v string) (*AuthClaims, error) {
 	if e != nil || !t.Valid {
 		return nil, ErrInvalidToken
 	}
-	m, ok := t.Claims.(jwt.MapClaims)
-	if !ok || fmt.Sprint(m["scope"]) != "file" {
+	c, ok := t.Claims.(*AuthClaims)
+	if !ok || c.Scope != "file" || c.ExpiresAt == nil {
 		return nil, ErrInvalidToken
 	}
-	return &AuthClaims{RecordID: fmt.Sprint(m["sub"]), Email: fmt.Sprint(m["email"]), Role: fmt.Sprint(m["role"])}, nil
+	if err := s.VerifySession(ctx, c); err != nil {
+		return nil, ErrInvalidToken
+	}
+	return c, nil
 }

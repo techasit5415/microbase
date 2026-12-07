@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/techasit5415/microbase/internal/cache"
+	"github.com/techasit5415/microbase/internal/models"
 	"github.com/techasit5415/microbase/internal/services"
 	"github.com/techasit5415/microbase/internal/testutil"
 )
@@ -18,6 +20,17 @@ import (
 func TestOAuthControllerStartCallbackExchange(t *testing.T) {
 	pool := testutil.Database(t)
 	sw := cache.NewSwitchableStore(cache.NewMemoryStore())
+	colSvc := services.NewCollectionService(pool, sw)
+	if _, err := colSvc.Create(context.Background(), models.CreateCollectionRequest{Name: "users", Type: "auth"}); err != nil {
+		t.Fatalf("create oauth auth collection: %v", err)
+	}
+	origApp := services.GetCachedAppSettings()
+	t.Cleanup(func() { services.SetCachedAppSettings(origApp) })
+	appCfg := origApp
+	appCfg.AppURL = "http://app.local"
+	appCfg.AuthCollection = "users"
+	services.SetCachedAppSettings(appCfg)
+
 	authSvc := services.NewAuthService(pool, "oauth-ctrl-secret")
 	oauthSvc := services.NewOAuthService(pool, sw, authSvc)
 	ctrl := NewOAuthController(oauthSvc)

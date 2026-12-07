@@ -91,8 +91,23 @@ func (o *OIDCProvider) AuthURL(state string) string {
 	return o.cfg.AuthCodeURL(state)
 }
 
+func (o *OIDCProvider) AuthURLWithPKCE(state, codeVerifier string) string {
+	if codeVerifier == "" {
+		return o.AuthURL(state)
+	}
+	return o.cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(codeVerifier))
+}
+
 func (o *OIDCProvider) ExchangeUser(ctx context.Context, code string) (*ExternalUser, error) {
-	token, err := o.cfg.Exchange(ctx, code)
+	return o.ExchangeUserWithPKCE(ctx, code, "")
+}
+
+func (o *OIDCProvider) ExchangeUserWithPKCE(ctx context.Context, code, codeVerifier string) (*ExternalUser, error) {
+	var opts []oauth2.AuthCodeOption
+	if codeVerifier != "" {
+		opts = append(opts, oauth2.VerifierOption(codeVerifier))
+	}
+	token, err := o.cfg.Exchange(ctx, code, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("oidc token exchange: %w", err)
 	}
@@ -136,7 +151,12 @@ func (o *OIDCProvider) ExchangeUser(ctx context.Context, code string) (*External
 		}
 	}
 
-	httpClient := &http.Client{Timeout: 15 * time.Second}
+	httpClient := &http.Client{
+		Timeout: 15 * time.Second,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	fetchProfile := func(rawURL, bearer string) {
 		resolvedURL := resolveUserInfoURL(rawURL, claimsMap)
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, resolvedURL, nil)
@@ -209,10 +229,27 @@ func (o *OIDCProvider) ExchangeUser(ctx context.Context, code string) (*External
 		}
 	}
 
+	var emailVerified *bool
+	if evRaw := extractJSONPath(claimsMap, "email_verified | data.email_verified"); evRaw != nil {
+		switch ev := evRaw.(type) {
+		case bool:
+			emailVerified = &ev
+		case string:
+			if strings.EqualFold(strings.TrimSpace(ev), "true") || strings.TrimSpace(ev) == "1" {
+				t := true
+				emailVerified = &t
+			} else if strings.EqualFold(strings.TrimSpace(ev), "false") || strings.TrimSpace(ev) == "0" {
+				f := false
+				emailVerified = &f
+			}
+		}
+	}
+
 	return &ExternalUser{
 		Provider:       o.providerName,
 		ProviderUserID: sub,
 		Email:          email,
+		EmailVerified:  emailVerified,
 		ExtraFields:    extra,
 		RawClaims:      claimsMap,
 	}, nil

@@ -134,6 +134,13 @@ func RateLimit(store cache.CacheStore, defaultLimit int, defaultWindow time.Dura
 				return next(c)
 			}
 
+			// Normalize superuser login aliases to share the exact same rate-limit bucket as /api/superusers/login
+			// so attackers cannot multiply brute-force attempts across alias paths.
+			canonicalPath := path
+			if path == "/api/collections/_superusers/auth-with-password" || path == "/api/admins/auth-with-password" {
+				canonicalPath = "/api/superusers/login"
+			}
+
 			rlMu.RLock()
 			enabled := rlEnabled
 			if !enabled {
@@ -146,7 +153,7 @@ func RateLimit(store cache.CacheStore, defaultLimit int, defaultWindow time.Dura
 			matchedLabel := ""
 			bestLen := -1
 			for _, r := range rlRules {
-				if r.Label != "" && strings.HasPrefix(path, r.Label) && len(r.Label) > bestLen {
+				if r.Label != "" && strings.HasPrefix(canonicalPath, r.Label) && len(r.Label) > bestLen {
 					bestLen = len(r.Label)
 					if r.MaxRequests > 0 {
 						limit = r.MaxRequests
@@ -160,17 +167,17 @@ func RateLimit(store cache.CacheStore, defaultLimit int, defaultWindow time.Dura
 			rlMu.RUnlock()
 
 			// Also enforce strict login rate limiting on custom auth collection password login endpoints.
-			if strings.HasPrefix(path, "/api/collections/") && strings.HasSuffix(path, "/auth-with-password") {
+			if canonicalPath != "/api/superusers/login" && strings.HasPrefix(canonicalPath, "/api/collections/") && strings.HasSuffix(canonicalPath, "/auth-with-password") && bestLen < len("/api/collections/") {
 				limit = 20
 				window = 60 * time.Second
 				matchedLabel = "/api/collections/*/auth-with-password"
-				bestLen = len(path)
+				bestLen = len(canonicalPath)
 			}
-			if strings.HasPrefix(path, "/api/collections/") && strings.HasSuffix(path, "/register") {
+			if strings.HasPrefix(canonicalPath, "/api/collections/") && strings.HasSuffix(canonicalPath, "/register") && bestLen < len("/api/collections/") {
 				limit = 10
 				window = 60 * time.Second
 				matchedLabel = "/api/collections/*/register"
-				bestLen = len(path)
+				bestLen = len(canonicalPath)
 			}
 
 			// If no rule matches the request path, do not enforce a hidden fallback limit.

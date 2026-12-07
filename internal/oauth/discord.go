@@ -36,8 +36,23 @@ func (d *DiscordProvider) AuthURL(state string) string {
 	return d.cfg.AuthCodeURL(state)
 }
 
+func (d *DiscordProvider) AuthURLWithPKCE(state, codeVerifier string) string {
+	if codeVerifier == "" {
+		return d.AuthURL(state)
+	}
+	return d.cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(codeVerifier))
+}
+
 func (d *DiscordProvider) ExchangeUser(ctx context.Context, code string) (*ExternalUser, error) {
-	token, err := d.cfg.Exchange(ctx, code)
+	return d.ExchangeUserWithPKCE(ctx, code, "")
+}
+
+func (d *DiscordProvider) ExchangeUserWithPKCE(ctx context.Context, code, codeVerifier string) (*ExternalUser, error) {
+	var opts []oauth2.AuthCodeOption
+	if codeVerifier != "" {
+		opts = append(opts, oauth2.VerifierOption(codeVerifier))
+	}
+	token, err := d.cfg.Exchange(ctx, code, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("discord token exchange: %w", err)
 	}
@@ -73,9 +88,11 @@ func (d *DiscordProvider) ExchangeUser(ctx context.Context, code string) (*Exter
 		return nil, fmt.Errorf("discord account email is not verified")
 	}
 
+	verified := true
 	return &ExternalUser{
 		Provider:       "discord",
 		ProviderUserID: profile.ID,
 		Email:          profile.Email,
+		EmailVerified:  &verified,
 	}, nil
 }

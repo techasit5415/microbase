@@ -180,6 +180,8 @@ func runServe(args []string) {
 	e.HideBanner = true
 	e.IPExtractor = echo.ExtractIPDirect()
 	e.Server.ReadHeaderTimeout = 10 * time.Second
+	e.Server.ReadTimeout = 60 * time.Second
+	e.Server.MaxHeaderBytes = 1 << 20 // 1 MiB header limit
 	e.Server.IdleTimeout = 120 * time.Second
 	routes.Register(e, pool, cacheStore, cfg)
 

@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/techasit5415/microbase/internal/middlewares"
+	"github.com/techasit5415/microbase/internal/models"
 	"github.com/techasit5415/microbase/internal/response"
 	"github.com/techasit5415/microbase/internal/services"
 	"github.com/techasit5415/microbase/internal/storage"
@@ -28,8 +30,10 @@ const maxUploadBytes = 20 << 20 // 20 MiB hard ceiling
 
 // FileController handles file uploads, downloads, short-lived file tokens, and PocketBase-style ?thumb= resizing.
 type FileController struct {
-	storage *storage.SwitchableStorage
-	auth    *services.AuthService
+	storage     *storage.SwitchableStorage
+	auth        *services.AuthService
+	collections *services.CollectionService
+	records     *services.RecordService
 }
 
 func NewFileController(store *storage.SwitchableStorage, auth ...*services.AuthService) *FileController {
@@ -38,6 +42,12 @@ func NewFileController(store *storage.SwitchableStorage, auth ...*services.AuthS
 		authSvc = auth[0]
 	}
 	return &FileController{storage: store, auth: authSvc}
+}
+
+// SetAccessServices binds CollectionService and RecordService so file downloads enforce record-level View API rules (BOLA protection).
+func (h *FileController) SetAccessServices(colSvc *services.CollectionService, recSvc *services.RecordService) {
+	h.collections = colSvc
+	h.records = recSvc
 }
 
 // CreateToken handles POST /api/files/token — mints a 2-minute signed token for protected file downloads.
@@ -114,13 +124,26 @@ func (h *FileController) Serve(c echo.Context) error {
 	// A download must always carry either a short-lived file token or an
 	// authenticated session.  Never let a client-declared `protected` flag
 	// decide whether access control applies.
+	var callerClaims *services.AuthClaims
 	fileTok := strings.TrimSpace(c.QueryParam("token"))
 	if fileTok != "" && h.auth != nil {
-		if _, err := h.auth.ValidateFileToken(fileTok); err != nil {
+		claims, err := h.auth.ValidateFileTokenWithContext(c.Request().Context(), fileTok)
+		if err != nil {
 			return response.Error(c, http.StatusForbidden, "INVALID_FILE_TOKEN", "invalid or expired file token")
 		}
-	} else if h.auth == nil || middlewares.GetAuthClaims(c) == nil {
+		callerClaims = claims
+	} else if h.auth == nil {
 		return response.Error(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication or valid file token required")
+	} else {
+		callerClaims = middlewares.GetAuthClaims(c)
+		if callerClaims == nil {
+			return response.Error(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication or valid file token required")
+		}
+	}
+
+	// Enforce record-level BOLA / View API rules when the file is referenced by any collection record.
+	if err := h.authorizeFileRecordAccess(c.Request().Context(), safeName, c.Param("collection"), c.Param("recordId"), callerClaims); err != nil {
+		return response.Error(c, http.StatusForbidden, "FORBIDDEN", "access denied by record view api rule")
 	}
 
 	thumbSpec := strings.TrimSpace(c.QueryParam("thumb"))
@@ -308,6 +331,88 @@ func bilerp(c00, c10, c01, c11 uint8, fx, fy float64) uint8 {
 		return 255
 	}
 	return uint8(v + 0.5)
+}
+
+func (h *FileController) authorizeFileRecordAccess(ctx context.Context, filename, explicitCol, explicitRecID string, claims *services.AuthClaims) error {
+	if claims != nil && claims.Role == "superuser" {
+		return nil
+	}
+	if h.collections == nil || h.records == nil {
+		return nil
+	}
+	if explicitCol != "" && explicitRecID != "" {
+		rec, err := h.records.GetByID(ctx, explicitCol, explicitRecID, claims)
+		if err != nil {
+			return services.ErrForbidden
+		}
+		col, err := h.collections.GetByName(ctx, explicitCol)
+		if err != nil {
+			return services.ErrForbidden
+		}
+		if !recordReferencesFilename(col.Fields, rec, filename) {
+			return services.ErrForbidden
+		}
+		return nil
+	}
+
+	cols, err := h.collections.List(ctx)
+	if err != nil {
+		return nil
+	}
+	referenced := false
+	for _, col := range cols {
+		var fileFields []string
+		for _, f := range col.Fields {
+			if f.Type == "file" {
+				fileFields = append(fileFields, f.Name)
+			}
+		}
+		if len(fileFields) == 0 {
+			continue
+		}
+		matchingIDs, findErr := h.records.FindRecordIDsReferencingFile(ctx, col.Name, fileFields, filename)
+		if findErr != nil || len(matchingIDs) == 0 {
+			continue
+		}
+		referenced = true
+		for _, recID := range matchingIDs {
+			if _, viewErr := h.records.GetByID(ctx, col.Name, recID, claims); viewErr == nil {
+				return nil
+			}
+		}
+	}
+	if referenced {
+		return services.ErrForbidden
+	}
+	return nil
+}
+
+func recordReferencesFilename(fields []models.FieldDef, rec models.Record, filename string) bool {
+	for _, f := range fields {
+		if f.Type != "file" {
+			continue
+		}
+		switch v := rec[f.Name].(type) {
+		case string:
+			if v == filename || strings.HasSuffix(v, "/"+filename) {
+				return true
+			}
+		case []any:
+			for _, item := range v {
+				s := fmt.Sprint(item)
+				if s == filename || strings.HasSuffix(s, "/"+filename) {
+					return true
+				}
+			}
+		case []string:
+			for _, s := range v {
+				if s == filename || strings.HasSuffix(s, "/"+filename) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func randomHex(n int) string {

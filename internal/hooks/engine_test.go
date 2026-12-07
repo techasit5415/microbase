@@ -107,7 +107,7 @@ func TestPocketBaseCompatRouteAndHooks(t *testing.T) {
 	eng.RegisterRoutes(ec, func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
 			if email := c.Request().Header.Get("X-Test-Auth"); email != "" {
-				c.Set("auth_claims", map[string]any{"user_id": "u_123", "email": email, "role": "user"})
+				c.Set("auth_claims", map[string]any{"record_id": "u_123", "collection": "users", "email": email, "role": "user"})
 			}
 			return next(c)
 		}

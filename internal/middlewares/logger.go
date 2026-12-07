@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
+	"github.com/techasit5415/microbase/internal/services"
 )
 
 // LogSettings mirrors PocketBase's logs configuration.
@@ -66,11 +67,39 @@ const (
 )
 
 var (
-	logMu       sync.RWMutex
-	logEntries  = make([]RequestLogEntry, 0, maxLogEntries)
-	logPool     *pgxpool.Pool
-	logSettings = DefaultLogSettings()
+	logMu         sync.RWMutex
+	logEntries    = make([]RequestLogEntry, 0, maxLogEntries)
+	logPool       *pgxpool.Pool
+	logSettings   = DefaultLogSettings()
+	logWorkerOnce sync.Once
+	logQueue      = make(chan RequestLogEntry, 2048)
 )
+
+func ensureLogWorker() {
+	logWorkerOnce.Do(func() {
+		go func() {
+			for e := range logQueue {
+				logMu.RLock()
+				pool := logPool
+				logMu.RUnlock()
+				if pool == nil {
+					continue
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				_, _ = pool.Exec(ctx, `
+					INSERT INTO _logs (
+						level, status, method, path, full_url, code, message, latency_ms, exec_time_ms,
+						ip, remote_ip, referer, user_agent, auth_collection, auth_role, auth_email, auth_id, created_at
+					)
+					VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+					e.Level, e.Status, e.Method, e.Path, e.URL, e.Code, e.Message, e.LatencyMs, e.ExecTimeMs,
+					e.IP, e.RemoteIP, e.Referer, e.UserAgent, e.Auth, e.AuthRole, e.AuthEmail, e.AuthID, e.Timestamp,
+				)
+				cancel()
+			}
+		}()
+	})
+}
 
 // SetLogPool configures PostgreSQL persistence for HTTP request logs.
 func SetLogPool(pool *pgxpool.Pool) {
@@ -296,19 +325,12 @@ func appendLog(entry RequestLogEntry) {
 	logMu.Unlock()
 
 	if pool != nil {
-		go func(e RequestLogEntry) {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-			_, _ = pool.Exec(ctx, `
-				INSERT INTO _logs (
-					level, status, method, path, full_url, code, message, latency_ms, exec_time_ms,
-					ip, remote_ip, referer, user_agent, auth_collection, auth_role, auth_email, auth_id, created_at
-				)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
-				e.Level, e.Status, e.Method, e.Path, e.URL, e.Code, e.Message, e.LatencyMs, e.ExecTimeMs,
-				e.IP, e.RemoteIP, e.Referer, e.UserAgent, e.Auth, e.AuthRole, e.AuthEmail, e.AuthID, e.Timestamp,
-			)
-		}(entry)
+		ensureLogWorker()
+		select {
+		case logQueue <- entry:
+		default:
+			// Drop DB persistence when queue is saturated to prevent unbounded goroutine/memory exhaustion.
+		}
 	}
 }
 
@@ -402,7 +424,7 @@ func RequestLogger() echo.MiddlewareFunc {
 			ip := ""
 			remoteIP := ""
 			if cfg.LogIP {
-				ip = c.RealIP()
+				ip = services.RealClientIP(c)
 				remoteIP = stripPort(c.Request().RemoteAddr)
 			}
 

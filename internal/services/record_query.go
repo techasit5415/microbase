@@ -57,10 +57,10 @@ func buildWhereClause(
 		if len(textCols) > 0 {
 			concatExpr := fmt.Sprintf("concat_ws(' ', %s)", strings.Join(textCols, ", "))
 			clauses = append(clauses, fmt.Sprintf(
-				`(to_tsvector('simple', %s) @@ websearch_to_tsquery('simple', $%d) OR %s ILIKE $%d)`,
+				`(to_tsvector('simple', %s) @@ websearch_to_tsquery('simple', $%d) OR %s ILIKE $%d ESCAPE '\')`,
 				concatExpr, idx, concatExpr, idx+1,
 			))
-			args = append(args, q, "%"+q+"%")
+			args = append(args, q, "%"+escapeLikeLiteral(q)+"%")
 			idx += 2
 		}
 	}

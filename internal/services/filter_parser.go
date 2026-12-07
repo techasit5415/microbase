@@ -360,6 +360,15 @@ func isNegatedOp(op string) bool {
 	return base == "!=" || base == "!~"
 }
 
+func formatContainsArg(val string) string {
+	// PocketBase semantics: if the caller explicitly supplies '%', preserve their wildcard pattern;
+	// otherwise escape LIKE metacharacters (including '_') and wrap as a literal substring '%...%'.
+	if strings.Contains(val, "%") {
+		return val
+	}
+	return "%" + escapeLikeLiteral(val) + "%"
+}
+
 // buildJSONBMatchSQL matches a column (either JSONB array or scalar) against a text parameter $argIdx.
 func buildJSONBMatchSQL(colExpr string, baseOp string, argIdx int) string {
 	switch baseOp {
@@ -368,9 +377,9 @@ func buildJSONBMatchSQL(colExpr string, baseOp string, argIdx int) string {
 	case "!=":
 		return fmt.Sprintf("NOT ((jsonb_typeof(to_jsonb(%s)) = 'array' AND to_jsonb(%s) ? $%d) OR CAST(%s AS TEXT) = $%d)", colExpr, colExpr, argIdx, colExpr, argIdx)
 	case "~":
-		return fmt.Sprintf("((jsonb_typeof(to_jsonb(%s)) = 'array' AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(to_jsonb(%s)) _el WHERE _el ILIKE $%d)) OR CAST(%s AS TEXT) ILIKE $%d)", colExpr, colExpr, argIdx, colExpr, argIdx)
+		return fmt.Sprintf(`((jsonb_typeof(to_jsonb(%s)) = 'array' AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(to_jsonb(%s)) _el WHERE _el ILIKE $%d ESCAPE '\')) OR CAST(%s AS TEXT) ILIKE $%d ESCAPE '\')`, colExpr, colExpr, argIdx, colExpr, argIdx)
 	case "!~":
-		return fmt.Sprintf("NOT ((jsonb_typeof(to_jsonb(%s)) = 'array' AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(to_jsonb(%s)) _el WHERE _el ILIKE $%d)) OR CAST(%s AS TEXT) ILIKE $%d)", colExpr, colExpr, argIdx, colExpr, argIdx)
+		return fmt.Sprintf(`NOT ((jsonb_typeof(to_jsonb(%s)) = 'array' AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(to_jsonb(%s)) _el WHERE _el ILIKE $%d ESCAPE '\')) OR CAST(%s AS TEXT) ILIKE $%d ESCAPE '\')`, colExpr, colExpr, argIdx, colExpr, argIdx)
 	default:
 		return fmt.Sprintf("CAST(%s AS TEXT) %s $%d", colExpr, baseOp, argIdx)
 	}
@@ -379,9 +388,9 @@ func buildJSONBMatchSQL(colExpr string, baseOp string, argIdx int) string {
 func buildScalarCompSQL(colExpr string, baseOp string, argIdx int) string {
 	switch baseOp {
 	case "~":
-		return fmt.Sprintf("CAST(%s AS TEXT) ILIKE $%d", colExpr, argIdx)
+		return fmt.Sprintf(`CAST(%s AS TEXT) ILIKE $%d ESCAPE '\'`, colExpr, argIdx)
 	case "!~":
-		return fmt.Sprintf("CAST(%s AS TEXT) NOT ILIKE $%d", colExpr, argIdx)
+		return fmt.Sprintf(`CAST(%s AS TEXT) NOT ILIKE $%d ESCAPE '\'`, colExpr, argIdx)
 	default:
 		return fmt.Sprintf("CAST(%s AS TEXT) %s $%d", colExpr, baseOp, argIdx)
 	}
@@ -443,7 +452,7 @@ func (p *filterParser) compileDynamicAuthSQL(authTok fToken, op string, valTok f
 	baseOp, _ := stripAnyOp(op)
 	strVal := fmt.Sprint(val)
 	if baseOp == "~" || baseOp == "!~" {
-		strVal = "%" + strVal + "%"
+		strVal = formatContainsArg(strVal)
 	}
 
 	authIdx := p.addArg(authID)
@@ -539,7 +548,7 @@ func (p *filterParser) compileRelationPathSQL(relTok fToken, op string, valTok f
 		return "FALSE", nil
 	}
 	if baseOp == "~" || baseOp == "!~" {
-		strVal = "%" + strVal + "%"
+		strVal = formatContainsArg(strVal)
 	}
 	valIdx := p.addArg(strVal)
 
@@ -749,7 +758,7 @@ func (p *filterParser) parseAtom() (string, error) {
 			return "FALSE", nil
 		}
 		if baseOp == "~" || baseOp == "!~" {
-			strVal = "%" + strVal + "%"
+			strVal = formatContainsArg(strVal)
 		}
 		idx := p.addArg(strVal)
 		return buildJSONBMatchSQL(colSQL, baseOp, idx), nil
@@ -770,11 +779,11 @@ func (p *filterParser) parseAtom() (string, error) {
 
 	switch baseOp {
 	case "~":
-		idx := p.addArg("%" + fmt.Sprint(val) + "%")
-		return fmt.Sprintf("CAST(%s AS TEXT) ILIKE $%d", colSQL, idx), nil
+		idx := p.addArg(formatContainsArg(fmt.Sprint(val)))
+		return fmt.Sprintf(`CAST(%s AS TEXT) ILIKE $%d ESCAPE '\'`, colSQL, idx), nil
 	case "!~":
-		idx := p.addArg("%" + fmt.Sprint(val) + "%")
-		return fmt.Sprintf("CAST(%s AS TEXT) NOT ILIKE $%d", colSQL, idx), nil
+		idx := p.addArg(formatContainsArg(fmt.Sprint(val)))
+		return fmt.Sprintf(`CAST(%s AS TEXT) NOT ILIKE $%d ESCAPE '\'`, colSQL, idx), nil
 	default:
 		idx := p.addArg(val)
 		return fmt.Sprintf("%s %s $%d", colSQL, baseOp, idx), nil
@@ -809,12 +818,12 @@ func (p *filterParser) compileColModifierSQL(col, mod, op string, valTok fToken)
 	if mod == "lower" {
 		s := strings.ToLower(fmt.Sprint(val))
 		if baseOp == "~" || baseOp == "!~" {
-			s = "%" + s + "%"
+			s = formatContainsArg(s)
 			idx := p.addArg(s)
 			if baseOp == "!~" {
-				return fmt.Sprintf(`LOWER(CAST("%s" AS TEXT)) NOT LIKE $%d`, col, idx), nil
+				return fmt.Sprintf(`LOWER(CAST("%s" AS TEXT)) NOT LIKE $%d ESCAPE '\'`, col, idx), nil
 			}
-			return fmt.Sprintf(`LOWER(CAST("%s" AS TEXT)) LIKE $%d`, col, idx), nil
+			return fmt.Sprintf(`LOWER(CAST("%s" AS TEXT)) LIKE $%d ESCAPE '\'`, col, idx), nil
 		}
 		idx := p.addArg(s)
 		return fmt.Sprintf(`LOWER(CAST("%s" AS TEXT)) %s $%d`, col, baseOp, idx), nil

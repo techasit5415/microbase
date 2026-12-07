@@ -3,6 +3,7 @@ package controllers
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -88,10 +89,31 @@ func (h *RecordController) Get(c echo.Context) error {
 	return response.OK(c, projectFields(h.maskHidden(c, rec), c.QueryParam("fields")))
 }
 
+const maxRecordJSONBytes = 4 << 20 // 4 MiB ceiling for JSON record payloads
+
+func decodeBoundedJSONRecord(c echo.Context, dst *models.Record) error {
+	if c.Request().Body == nil {
+		return io.EOF
+	}
+	raw, err := io.ReadAll(io.LimitReader(c.Request().Body, maxRecordJSONBytes+1))
+	if err != nil {
+		return err
+	}
+	if int64(len(raw)) > maxRecordJSONBytes {
+		return errRecordPayloadTooLarge
+	}
+	return json.Unmarshal(raw, dst)
+}
+
+var errRecordPayloadTooLarge = errors.New("record payload exceeds 4MB limit")
+
 // Create handles POST /api/collections/:name/records.
 func (h *RecordController) Create(c echo.Context) error {
 	var data models.Record
-	if err := json.NewDecoder(c.Request().Body).Decode(&data); err != nil {
+	if err := decodeBoundedJSONRecord(c, &data); err != nil {
+		if errors.Is(err, errRecordPayloadTooLarge) {
+			return response.Error(c, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", err.Error())
+		}
 		return response.Error(c, http.StatusBadRequest, "INVALID_JSON", "invalid request body")
 	}
 
@@ -103,12 +125,14 @@ func (h *RecordController) Create(c echo.Context) error {
 }
 
 // Update handles PATCH /api/collections/:name/records/:id.
-// Update handles PATCH /api/collections/:name/records/:id.
 func (h *RecordController) Update(c echo.Context) error {
 	id := c.Param("id")
 
 	var data models.Record
-	if err := json.NewDecoder(c.Request().Body).Decode(&data); err != nil {
+	if err := decodeBoundedJSONRecord(c, &data); err != nil {
+		if errors.Is(err, errRecordPayloadTooLarge) {
+			return response.Error(c, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", err.Error())
+		}
 		return response.Error(c, http.StatusBadRequest, "INVALID_JSON", "invalid request body")
 	}
 

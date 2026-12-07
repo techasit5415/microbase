@@ -3,8 +3,12 @@ package services
 import (
 	"encoding/json"
 	"fmt"
+	"math"
+	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/techasit5415/microbase/internal/models"
@@ -57,10 +61,15 @@ func formatVectorLiteral(vec []float64) string {
 	return "[" + strings.Join(parts, ",") + "]"
 }
 
-// coerceInputValue prepares an incoming JSON value for its target PostgreSQL column type.
+// coerceInputValue prepares an incoming JSON value for its target PostgreSQL column type
+// and enforces server-side FieldDef schema constraints (select Values, Min/Max, Pattern, OnlyInt, Domains).
 func coerceInputValue(field models.FieldDef, raw any) (any, error) {
 	if raw == nil {
 		return nil, nil
+	}
+
+	if err := validateFieldConstraints(field, raw); err != nil {
+		return nil, err
 	}
 
 	switch field.Type {
@@ -90,6 +99,180 @@ func coerceInputValue(field models.FieldDef, raw any) (any, error) {
 		return encoded, nil
 
 	default:
+		if (field.Type == "select" || field.Type == "file" || field.Type == "relation") && field.MaxSelect > 1 {
+			switch raw.(type) {
+			case []any, []string:
+				encoded, err := json.Marshal(raw)
+				if err != nil {
+					return nil, fmt.Errorf("field %q invalid multi-value array: %w", field.Name, err)
+				}
+				return encoded, nil
+			}
+		}
 		return raw, nil
 	}
+}
+
+func validateFieldConstraints(field models.FieldDef, raw any) error {
+	switch field.Type {
+	case "select":
+		if len(field.Values) > 0 {
+			allowedVals := make(map[string]bool, len(field.Values))
+			for _, v := range field.Values {
+				allowedVals[v] = true
+			}
+			checkChoice := func(s string) error {
+				if s == "" && !field.Required {
+					return nil
+				}
+				if !allowedVals[s] {
+					return fmt.Errorf("field %q value %q is not in allowed options", field.Name, s)
+				}
+				return nil
+			}
+			switch v := raw.(type) {
+			case string:
+				return checkChoice(v)
+			case []any:
+				if field.MaxSelect > 0 && len(v) > field.MaxSelect {
+					return fmt.Errorf("field %q exceeds max_select (%d)", field.Name, field.MaxSelect)
+				}
+				for _, item := range v {
+					if err := checkChoice(fmt.Sprint(item)); err != nil {
+						return err
+					}
+				}
+				return nil
+			case []string:
+				if field.MaxSelect > 0 && len(v) > field.MaxSelect {
+					return fmt.Errorf("field %q exceeds max_select (%d)", field.Name, field.MaxSelect)
+				}
+				for _, item := range v {
+					if err := checkChoice(item); err != nil {
+						return err
+					}
+				}
+				return nil
+			default:
+				return fmt.Errorf("field %q must be a string or array of strings", field.Name)
+			}
+		}
+
+	case "text", "editor":
+		s, ok := raw.(string)
+		if !ok {
+			return nil
+		}
+		runeLen := float64(utf8.RuneCountInString(s))
+		if field.Min != nil && (field.Required || s != "") && runeLen < *field.Min {
+			return fmt.Errorf("field %q length must be >= %v", field.Name, *field.Min)
+		}
+		if field.Max != nil && *field.Max > 0 && runeLen > *field.Max {
+			return fmt.Errorf("field %q length must be <= %v", field.Name, *field.Max)
+		}
+		if pat := strings.TrimSpace(field.Pattern); pat != "" && s != "" {
+			re, err := regexp.Compile(pat)
+			if err != nil {
+				return fmt.Errorf("field %q has invalid pattern: %w", field.Name, err)
+			}
+			if !re.MatchString(s) {
+				return fmt.Errorf("field %q does not match required pattern", field.Name)
+			}
+		}
+
+	case "number", "float", "integer":
+		var num float64
+		switch n := raw.(type) {
+		case float64:
+			num = n
+		case int:
+			num = float64(n)
+		case int64:
+			num = float64(n)
+		default:
+			return fmt.Errorf("field %q must be a number", field.Name)
+		}
+		if math.IsNaN(num) || math.IsInf(num, 0) {
+			return fmt.Errorf("field %q must be a finite number", field.Name)
+		}
+		if (field.Type == "integer" || field.OnlyInt) && num != math.Trunc(num) {
+			return fmt.Errorf("field %q must be an integer", field.Name)
+		}
+		if field.Min != nil && num < *field.Min {
+			return fmt.Errorf("field %q must be >= %v", field.Name, *field.Min)
+		}
+		if field.Max != nil && num > *field.Max {
+			return fmt.Errorf("field %q must be <= %v", field.Name, *field.Max)
+		}
+
+	case "email":
+		s, ok := raw.(string)
+		if !ok || s == "" {
+			return nil
+		}
+		at := strings.LastIndexByte(s, '@')
+		if at <= 0 || at == len(s)-1 {
+			return fmt.Errorf("field %q must be a valid email address", field.Name)
+		}
+		domain := strings.ToLower(strings.TrimSpace(s[at+1:]))
+		if err := checkDomainRestrictions(field.Name, domain, field.OnlyDomains, field.ExceptDomains); err != nil {
+			return err
+		}
+
+	case "url":
+		s, ok := raw.(string)
+		if !ok || s == "" {
+			return nil
+		}
+		u, err := url.Parse(s)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+			return fmt.Errorf("field %q must be a valid http(s) URL", field.Name)
+		}
+		domain := strings.ToLower(u.Hostname())
+		if err := checkDomainRestrictions(field.Name, domain, field.OnlyDomains, field.ExceptDomains); err != nil {
+			return err
+		}
+
+	case "file", "relation":
+		if field.MaxSelect > 1 {
+			switch arr := raw.(type) {
+			case []any:
+				if len(arr) > field.MaxSelect {
+					return fmt.Errorf("field %q exceeds max_select (%d)", field.Name, field.MaxSelect)
+				}
+			case []string:
+				if len(arr) > field.MaxSelect {
+					return fmt.Errorf("field %q exceeds max_select (%d)", field.Name, field.MaxSelect)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func checkDomainRestrictions(fieldName, domain string, onlyDomains, exceptDomains []string) error {
+	if len(onlyDomains) > 0 {
+		matched := false
+		for _, d := range onlyDomains {
+			if strings.EqualFold(strings.TrimSpace(d), domain) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return fmt.Errorf("field %q domain %q is not in allowed domains", fieldName, domain)
+		}
+	}
+	for _, d := range exceptDomains {
+		if strings.EqualFold(strings.TrimSpace(d), domain) {
+			return fmt.Errorf("field %q domain %q is not allowed", fieldName, domain)
+		}
+	}
+	return nil
+}
+
+// escapeLikeLiteral escapes PostgreSQL LIKE/ILIKE metacharacters (\, %, _) in user-supplied substrings.
+func escapeLikeLiteral(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
 }

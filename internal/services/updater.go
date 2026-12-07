@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -57,6 +59,7 @@ type UpdateCheckResult struct {
 	AssetName       string `json:"asset_name"`
 	AssetURL        string `json:"-"`
 	ChecksumURL     string `json:"-"`
+	SignatureURL    string `json:"-"`
 	HasChecksum     bool   `json:"has_checksum"`
 	ReleaseURL      string `json:"release_url"`
 	PublishedAt     string `json:"published_at,omitempty"`
@@ -166,14 +169,18 @@ func CheckForUpdateCached(ctx context.Context, targetTag string, force bool) (*U
 
 	goos := runtime.GOOS
 	goarch := runtime.GOARCH
-	var assetURL, assetName, checksumURL string
+	var assetURL, assetName, checksumURL, signatureURL string
 	for _, a := range rel.Assets {
 		lower := strings.ToLower(a.Name)
+		if strings.Contains(lower, "checksum") && strings.HasSuffix(lower, ".sig") {
+			signatureURL = a.BrowserDownloadURL
+			continue
+		}
 		if strings.Contains(lower, "checksum") {
 			checksumURL = a.BrowserDownloadURL
 			continue
 		}
-		if assetURL == "" && strings.Contains(lower, goos) && strings.Contains(lower, goarch) && !strings.HasSuffix(lower, ".sha256") {
+		if assetURL == "" && strings.Contains(lower, goos) && strings.Contains(lower, goarch) && !strings.HasSuffix(lower, ".sha256") && !strings.HasSuffix(lower, ".sig") {
 			assetURL = a.BrowserDownloadURL
 			assetName = a.Name
 		}
@@ -192,6 +199,7 @@ func CheckForUpdateCached(ctx context.Context, targetTag string, force bool) (*U
 		AssetName:       assetName,
 		AssetURL:        assetURL,
 		ChecksumURL:     checksumURL,
+		SignatureURL:    signatureURL,
 		HasChecksum:     checksumURL != "",
 		ReleaseURL:      rel.HTMLURL,
 		PublishedAt:     rel.PublishedAt,
@@ -267,6 +275,7 @@ func resolveReleaseViaWebFallback(ctx context.Context, explicitTag string) (*Upd
 		AssetName:       assetName,
 		AssetURL:        baseDownload + "/" + assetName,
 		ChecksumURL:     baseDownload + "/checksums.txt",
+		SignatureURL:    baseDownload + "/checksums.txt.sig",
 		HasChecksum:     true,
 		ReleaseURL:      fmt.Sprintf("https://github.com/%s/releases/tag/%s", updaterGitHubRepo, url.PathEscape(tag)),
 		OS:              goos,
@@ -366,6 +375,32 @@ func ApplyUpdate(ctx context.Context, targetTag string, dryRun bool) (*UpdateApp
 		return nil, fmt.Errorf("asset %q not found in checksums.txt; refusing unverified binary update", info.AssetName)
 	}
 	steps = append(steps, fmt.Sprintf("Verified SHA-256 checksum (%s...)", actualSHA[:16]))
+
+	if pubKey, keyErr := configuredUpdatePublicKey(); keyErr != nil {
+		return nil, keyErr
+	} else if len(pubKey) == ed25519.PublicKeySize {
+		if info.SignatureURL == "" {
+			return nil, fmt.Errorf("release %s is missing checksums.txt.sig required by UPDATE_SIGNING_PUBLIC_KEY", info.LatestVersion)
+		}
+		sigReq, sErr := http.NewRequestWithContext(ctx, http.MethodGet, info.SignatureURL, nil)
+		if sErr != nil {
+			return nil, sErr
+		}
+		sigReq.Header.Set("User-Agent", "microbase/"+config.Version)
+		sigResp, sErr := (&http.Client{Timeout: 30 * time.Second}).Do(sigReq)
+		if sErr != nil {
+			return nil, fmt.Errorf("download checksums.txt.sig failed: %w", sErr)
+		}
+		defer sigResp.Body.Close()
+		if sigResp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("checksums.txt.sig returned HTTP %d", sigResp.StatusCode)
+		}
+		sigRaw, _ := io.ReadAll(io.LimitReader(sigResp.Body, 4096))
+		if err := VerifyEd25519ChecksumSignature(pubKey, csBytes, strings.TrimSpace(string(sigRaw))); err != nil {
+			return nil, err
+		}
+		steps = append(steps, "Verified Ed25519 code signature on checksums.txt")
+	}
 
 	binBytes, err := extractUpdateBinary(info.AssetName, archiveBytes)
 	if err != nil {
@@ -527,6 +562,49 @@ func looksLikeExecutable(b []byte) bool {
 		return true
 	}
 	return false
+}
+
+// UpdateSigningPublicKeyHex can be injected via -ldflags="-X ...UpdateSigningPublicKeyHex=<64-hex>" or UPDATE_SIGNING_PUBLIC_KEY env var.
+var UpdateSigningPublicKeyHex = ""
+
+func configuredUpdatePublicKey() (ed25519.PublicKey, error) {
+	raw := strings.TrimSpace(os.Getenv("UPDATE_SIGNING_PUBLIC_KEY"))
+	if raw == "" {
+		raw = strings.TrimSpace(UpdateSigningPublicKeyHex)
+	}
+	if raw == "" {
+		return nil, nil
+	}
+	b, err := decodeHexOrBase64(raw)
+	if err != nil || len(b) != ed25519.PublicKeySize {
+		return nil, fmt.Errorf("invalid UPDATE_SIGNING_PUBLIC_KEY (expected 32-byte Ed25519 public key in hex or base64)")
+	}
+	return ed25519.PublicKey(b), nil
+}
+
+// VerifyEd25519ChecksumSignature verifies a detached Ed25519 signature (hex or base64) over checksums.txt bytes.
+func VerifyEd25519ChecksumSignature(pub ed25519.PublicKey, checksumBytes []byte, encodedSig string) error {
+	if len(pub) != ed25519.PublicKeySize {
+		return fmt.Errorf("invalid Ed25519 public key length")
+	}
+	sig, err := decodeHexOrBase64(strings.TrimSpace(encodedSig))
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return fmt.Errorf("invalid Ed25519 signature encoding")
+	}
+	if !ed25519.Verify(pub, checksumBytes, sig) {
+		return fmt.Errorf("Ed25519 signature verification failed for checksums.txt")
+	}
+	return nil
+}
+
+func decodeHexOrBase64(s string) ([]byte, error) {
+	if b, err := hex.DecodeString(s); err == nil {
+		return b, nil
+	}
+	if b, err := base64.StdEncoding.DecodeString(s); err == nil {
+		return b, nil
+	}
+	return base64.RawStdEncoding.DecodeString(s)
 }
 
 // CompareSemver compares two vX.Y.Z tags: returns 1 if a > b, -1 if a < b, 0 if equal.

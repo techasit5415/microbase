@@ -30,6 +30,7 @@ type ExternalUser struct {
 	Provider       string
 	ProviderUserID string
 	Email          string
+	EmailVerified  *bool
 	ExtraFields    map[string]any
 	RawClaims      map[string]any
 }
@@ -38,6 +39,13 @@ type ExternalUser struct {
 type Provider interface {
 	AuthURL(state string) string
 	ExchangeUser(ctx context.Context, code string) (*ExternalUser, error)
+}
+
+// PKCEProvider optionally extends Provider with RFC 7636 S256 PKCE code challenge / verifier support.
+type PKCEProvider interface {
+	Provider
+	AuthURLWithPKCE(state, codeVerifier string) string
+	ExchangeUserWithPKCE(ctx context.Context, code, codeVerifier string) (*ExternalUser, error)
 }
 
 // BuildProvider instantiates a concrete OAuth2/OIDC provider from stored config.

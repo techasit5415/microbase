@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"net/url"
@@ -22,7 +23,12 @@ func TestOpsAndSettingsControllersFull(t *testing.T) {
 	pool := testutil.Database(t)
 	sw := cache.NewSwitchableStore(cache.NewMemoryStore())
 	authSvc := services.NewAuthService(pool, "ops-extra-secret")
-	superTok, _ := authSvc.GenerateToken(models.User{ID: "1", Email: "su@test.com", Role: "superuser"})
+	superSvc := services.NewSuperuserService(pool, authSvc, sw)
+	su, err := superSvc.Create(context.Background(), models.RegisterRequest{Email: "su@test.com", Password: "password123"})
+	if err != nil {
+		t.Fatalf("seed superuser: %v", err)
+	}
+	superTok, _ := authSvc.GenerateToken(*su)
 
 	backupDir := t.TempDir()
 	opsCtrl := NewOpsController(pool, backupDir)

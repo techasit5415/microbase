@@ -35,14 +35,24 @@ func TestRelationAndVectorAccess(t *testing.T) {
 		t.Fatal("test database unavailable")
 	}
 	defer pool.Close()
-	_, _ = pool.Exec(ctx, `CREATE EXTENSION IF NOT EXISTS vector`)
-	_, err = pool.Exec(ctx, `CREATE TEMP TABLE regression_records (id TEXT PRIMARY KEY, owner TEXT, secret TEXT, embedding vector(2)); INSERT INTO regression_records VALUES ('first','1','hidden','[1,0]'),('second','2','hidden','[0,1]')`)
+	var hasPgVector bool
+	_ = pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'vector')`).Scan(&hasPgVector)
+	if hasPgVector {
+		_, _ = pool.Exec(ctx, `CREATE EXTENSION IF NOT EXISTS vector`)
+		_, err = pool.Exec(ctx, `CREATE TEMP TABLE regression_records (id TEXT PRIMARY KEY, owner TEXT, secret TEXT, embedding vector(2)); INSERT INTO regression_records VALUES ('first','1','hidden','[1,0]'),('second','2','hidden','[0,1]')`)
+	} else {
+		_, err = pool.Exec(ctx, `CREATE TEMP TABLE regression_records (id TEXT PRIMARY KEY, owner TEXT, secret TEXT); INSERT INTO regression_records VALUES ('first','1','hidden'),('second','2','hidden')`)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
 	store := cache.NewMemoryStore()
 	defer store.Close()
-	col := &models.Collection{Name: "regression_records", IDType: "text", Fields: []models.FieldDef{{Name: "owner", Type: "text"}, {Name: "secret", Type: "text", Hidden: true}, {Name: "embedding", Type: "vector", Dimension: 2}}, APIRules: map[string]string{"view": "owner = @request.auth.id", "list": "owner = @request.auth.id"}}
+	fields := []models.FieldDef{{Name: "owner", Type: "text"}, {Name: "secret", Type: "text", Hidden: true}}
+	if hasPgVector {
+		fields = append(fields, models.FieldDef{Name: "embedding", Type: "vector", Dimension: 2})
+	}
+	col := &models.Collection{Name: "regression_records", IDType: "text", Fields: fields, APIRules: map[string]string{"view": "owner = @request.auth.id", "list": "owner = @request.auth.id"}}
 	raw, _ := json.Marshal(col)
 	store.Set(ctx, schemaCacheKey(col.Name), string(raw), time.Minute)
 	svc := NewRecordService(pool, NewCollectionService(pool, store), nil, nil)
@@ -61,9 +71,11 @@ func TestRelationAndVectorAccess(t *testing.T) {
 	if _, ok := items[1]["expand"]; ok {
 		t.Fatal("unauthorized relation exposed")
 	}
-	result, err := svc.VectorSearch(ctx, col.Name, models.VectorSearchRequest{Field: "embedding", Vector: []float64{1, 0}}, claims)
-	if err != nil || len(result) != 1 || result[0]["id"] != "first" {
-		t.Fatalf("vector rule failed: %v %v", result, err)
+	if hasPgVector {
+		result, err := svc.VectorSearch(ctx, col.Name, models.VectorSearchRequest{Field: "embedding", Vector: []float64{1, 0}}, claims)
+		if err != nil || len(result) != 1 || result[0]["id"] != "first" {
+			t.Fatalf("vector rule failed: %v %v", result, err)
+		}
 	}
 	if !svc.CanViewSnapshot(ctx, col, claims, models.Record{"id": "gone", "owner": "1"}) {
 		t.Fatal("owner delete event denied")

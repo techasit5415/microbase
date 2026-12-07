@@ -75,7 +75,12 @@ func TestAPIWorkflows(t *testing.T) {
 	call("GET", "/api/collections", "", admin, 200)
 	call("POST", "/api/collections", `{"name":"bad-name"}`, admin, 400)
 	call("POST", "/api/collections", `{"name":"accounts","type":"auth","fields":[{"name":"name","type":"text"}],"api_rules":{"create":"public"}}`, admin, 201)
-	schema := `{"name":"articles","id_type":"text","fields":[{"name":"title","type":"text","required":true},{"name":"secret","type":"text","hidden":true},{"name":"owner","type":"text"},{"name":"meta","type":"json"},{"name":"embedding","type":"vector","dimension":2}],"api_rules":{"list":"owner = @request.auth.id","view":"owner = @request.auth.id","create":"auth","update":"owner = @request.auth.id","delete":"owner = @request.auth.id"},"indexes":[{"name":"idx_title","columns":["title"]}]}`
+	var hasPgVector bool
+	_ = pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'vector')`).Scan(&hasPgVector)
+	schema := `{"name":"articles","id_type":"text","fields":[{"name":"title","type":"text","required":true},{"name":"secret","type":"text","hidden":true},{"name":"owner","type":"text"},{"name":"meta","type":"json"}],"api_rules":{"list":"owner = @request.auth.id","view":"owner = @request.auth.id","create":"auth","update":"owner = @request.auth.id","delete":"owner = @request.auth.id"},"indexes":[{"name":"idx_title","columns":["title"]}]}`
+	if hasPgVector {
+		schema = `{"name":"articles","id_type":"text","fields":[{"name":"title","type":"text","required":true},{"name":"secret","type":"text","hidden":true},{"name":"owner","type":"text"},{"name":"meta","type":"json"},{"name":"embedding","type":"vector","dimension":2}],"api_rules":{"list":"owner = @request.auth.id","view":"owner = @request.auth.id","create":"auth","update":"owner = @request.auth.id","delete":"owner = @request.auth.id"},"indexes":[{"name":"idx_title","columns":["title"]}]}`
+	}
 	call("POST", "/api/collections", schema, admin, 201)
 	call("POST", "/api/collections", schema, admin, 409)
 	call("GET", "/api/collections/articles", "", admin, 200)
@@ -90,7 +95,11 @@ func TestAPIWorkflows(t *testing.T) {
 	call("POST", "/api/collections/accounts/auth-with-password", `{"email":"user@test.local","password":"wrong"}`, "", 401)
 	call("POST", "/api/collections/accounts/auth-refresh", `{}`, user, 200)
 	call("GET", "/api/collections", "", user, 403)
-	record := call("POST", "/api/collections/articles/records", fmt.Sprintf(`{"title":"hello world","secret":"private","owner":%q,"meta":{"key":1},"embedding":[1,0]}`, uid), user, 201)
+	articlePayload := fmt.Sprintf(`{"title":"hello world","secret":"private","owner":%q,"meta":{"key":1}}`, uid)
+	if hasPgVector {
+		articlePayload = fmt.Sprintf(`{"title":"hello world","secret":"private","owner":%q,"meta":{"key":1},"embedding":[1,0]}`, uid)
+	}
+	record := call("POST", "/api/collections/articles/records", articlePayload, user, 201)
 	if record == nil {
 		t.Fatal("create failed")
 	}
@@ -111,8 +120,10 @@ func TestAPIWorkflows(t *testing.T) {
 	call("GET", "/api/collections/articles/records/"+id, "", "", 403)
 	call("PATCH", "/api/collections/articles/records/"+id, `{"title":"updated"}`, user, 200)
 	call("PATCH", "/api/collections/articles/records/"+id, `{}`, user, 400)
-	call("POST", "/api/collections/articles/search/vector", `{"field":"embedding","vector":[1,0]}`, user, 200)
-	call("POST", "/api/collections/articles/search/vector", `{"field":"embedding","vector":[1]}`, user, 400)
+	if hasPgVector {
+		call("POST", "/api/collections/articles/search/vector", `{"field":"embedding","vector":[1,0]}`, user, 200)
+		call("POST", "/api/collections/articles/search/vector", `{"field":"embedding","vector":[1]}`, user, 400)
+	}
 	call("GET", "/api/openapi.json", "", admin, 200)
 	call("GET", "/api/schema/export", "", admin, 200)
 	call("POST", "/api/schema/import", `{"collections":[{"name":"imported","fields":[]}]}`, admin, 200)

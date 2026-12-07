@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -341,22 +340,102 @@ func (e *Engine) wrapPBRecord(collection string, data map[string]any, orig ...ma
 
 var pbParamRe = regexp.MustCompile(`\{:([a-zA-Z0-9_]+)\}`)
 
+func sanitizePBHookFilter(filter string, params map[string]any) (string, []any, error) {
+	trimmed := strings.TrimSpace(filter)
+	if trimmed == "" {
+		return "", nil, nil
+	}
+	// Reject stacked statements, SQL comments, and system-table probing inside JS hook filter expressions.
+	var out strings.Builder
+	args := make([]any, 0)
+	inSingle := false
+	inDouble := false
+	n := len(trimmed)
+	for i := 0; i < n; i++ {
+		ch := trimmed[i]
+		if inSingle {
+			if ch == '\\' && i+1 < n {
+				i++
+				continue
+			}
+			if ch == '\'' {
+				if i+1 < n && trimmed[i+1] == '\'' {
+					i++
+					continue
+				}
+				inSingle = false
+			}
+			out.WriteByte(ch)
+			continue
+		}
+		if inDouble {
+			if ch == '\\' && i+1 < n {
+				i++
+				continue
+			}
+			if ch == '"' {
+				inDouble = false
+			}
+			out.WriteByte(ch)
+			continue
+		}
+		switch {
+		case ch == '\'':
+			inSingle = true
+			out.WriteByte(ch)
+		case ch == '"':
+			inDouble = true
+			out.WriteByte(ch)
+		case ch == ';':
+			return "", nil, fmt.Errorf("semicolons are not allowed in hook filter expression")
+		case ch == '-' && i+1 < n && trimmed[i+1] == '-':
+			return "", nil, fmt.Errorf("SQL comments are not allowed in hook filter expression")
+		case ch == '/' && i+1 < n && trimmed[i+1] == '*':
+			return "", nil, fmt.Errorf("SQL block comments are not allowed in hook filter expression")
+		case ch == '&' && i+1 < n && trimmed[i+1] == '&':
+			out.WriteString(" AND ")
+			i++
+		case ch == '|' && i+1 < n && trimmed[i+1] == '|':
+			out.WriteString(" OR ")
+			i++
+		case ch == '=' && i+1 < n && trimmed[i+1] == '=':
+			out.WriteByte('=')
+			i++
+		case ch == '{' && i+2 < n && trimmed[i+1] == ':':
+			end := strings.IndexByte(trimmed[i:], '}')
+			if end == -1 {
+				return "", nil, fmt.Errorf("unterminated parameter placeholder in hook filter")
+			}
+			key := trimmed[i+2 : i+end]
+			if !safeIdentRe.MatchString(key) {
+				return "", nil, fmt.Errorf("invalid parameter placeholder %q in hook filter", key)
+			}
+			args = append(args, params[key])
+			out.WriteString(fmt.Sprintf("$%d", len(args)))
+			i += end
+		default:
+			out.WriteByte(ch)
+		}
+	}
+	if inSingle || inDouble {
+		return "", nil, fmt.Errorf("unterminated string literal in hook filter")
+	}
+	upper := strings.ToUpper(out.String())
+	for _, banned := range []string{" UNION ", " pg_", "_SUPERUSERS", "_SETTINGS", "_OAUTH_"} {
+		if strings.Contains(" "+upper+" ", strings.ToUpper(banned)) {
+			return "", nil, fmt.Errorf("forbidden SQL token in hook filter expression")
+		}
+	}
+	return " WHERE " + out.String(), args, nil
+}
+
 func (e *Engine) queryPBRecords(col, filter, sortStr string, limit, offset int, params map[string]any) ([]map[string]any, error) {
-	if !safeIdentRe.MatchString(col) {
+	if !safeIdentRe.MatchString(col) || strings.HasPrefix(col, "_") {
 		return nil, fmt.Errorf("invalid collection name %q", col)
 	}
-	args := make([]any, 0)
-	where := ""
-	if strings.TrimSpace(filter) != "" {
-		whereSQL := pbParamRe.ReplaceAllStringFunc(filter, func(m string) string {
-			sub := pbParamRe.FindStringSubmatch(m)
-			if len(sub) < 2 {
-				return m
-			}
-			args = append(args, params[sub[1]])
-			return fmt.Sprintf("$%d", len(args))
-		})
-		where = " WHERE " + whereSQL
+	where, args, err := sanitizePBHookFilter(filter, params)
+	if err != nil {
+		return nil, err
 	}
 	orderBy := ""
 	if s := strings.TrimSpace(sortStr); s != "" {
@@ -439,45 +518,18 @@ func (e *Engine) extractPBAuthObject(c echo.Context) goja.Value {
 	if rawClaims == nil {
 		return goja.Null()
 	}
-	var cm map[string]any
-	if b, err := json.Marshal(rawClaims); err == nil {
-		_ = json.Unmarshal(b, &cm)
-	}
-	if len(cm) == 0 {
+	uid, email, role, collection, isSuper := decodeHookAuthClaims(rawClaims)
+	if uid == "" && email == "" && role == "" {
 		return goja.Null()
 	}
-	uid := fmt.Sprint(cm["user_id"])
-	if uid == "" || uid == "<nil>" {
-		uid = fmt.Sprint(cm["UserID"])
-	}
-	if uid == "<nil>" {
-		uid = ""
-	}
-	email := fmt.Sprint(cm["email"])
-	if email == "" || email == "<nil>" {
-		email = fmt.Sprint(cm["Email"])
-	}
-	if email == "<nil>" {
-		email = ""
-	}
-	role := fmt.Sprint(cm["role"])
-	if role == "" || role == "<nil>" {
-		role = fmt.Sprint(cm["Role"])
-	}
-	if role == "<nil>" {
-		role = ""
-	}
-	collection := fmt.Sprint(cm["collection"])
-	if collection == "" || collection == "<nil>" {
-		collection = fmt.Sprint(cm["Collection"])
-	}
-	if collection == "<nil>" {
-		collection = ""
+	if isSuper && collection == "" {
+		collection = "_superusers"
 	}
 	data := map[string]any{
-		"id":    uid,
-		"email": email,
-		"role":  role,
+		"id":           uid,
+		"email":        email,
+		"role":         role,
+		"is_superuser": isSuper,
 	}
 	return e.wrapPBRecord(collection, data)
 }

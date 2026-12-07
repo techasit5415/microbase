@@ -133,6 +133,37 @@ func (s *RecordService) recordExists(ctx context.Context, tableName string, idVa
 	return s.pool.QueryRow(ctx, fmt.Sprintf(`SELECT 1 FROM "%s" WHERE "id" = $1`, tableName), idVal).Scan(&one) == nil
 }
 
+// FindRecordIDsReferencingFile returns all record IDs in colName where any of the fileFields equals or contains filename.
+func (s *RecordService) FindRecordIDsReferencingFile(ctx context.Context, colName string, fileFields []string, filename string) ([]string, error) {
+	if !models.IsValidIdentifier(colName) || len(fileFields) == 0 || strings.TrimSpace(filename) == "" {
+		return nil, nil
+	}
+	conds := make([]string, 0, len(fileFields))
+	for _, fname := range fileFields {
+		if !models.IsValidIdentifier(fname) {
+			continue
+		}
+		conds = append(conds, fmt.Sprintf(`((jsonb_typeof(to_jsonb("%s")) = 'array' AND to_jsonb("%s") ? $1) OR CAST("%s" AS TEXT) = $1 OR CAST("%s" AS TEXT) LIKE $2)`, fname, fname, fname, fname))
+	}
+	if len(conds) == 0 {
+		return nil, nil
+	}
+	query := fmt.Sprintf(`SELECT CAST("id" AS TEXT) FROM "%s" WHERE %s LIMIT 25`, colName, strings.Join(conds, " OR "))
+	rows, err := s.pool.Query(ctx, query, filename, "%/"+filename)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil && id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids, rows.Err()
+}
+
 // Create validates input against the collection schema and inserts a new record.
 func (s *RecordService) Create(ctx context.Context, colName string, data models.Record, claims *AuthClaims) (models.Record, error) {
 	col, err := s.collections.GetByName(ctx, colName)
@@ -242,18 +273,43 @@ func (s *RecordService) Update(ctx context.Context, colName string, rawID string
 		if _, ok := data["verified"]; ok {
 			return nil, ErrForbidden
 		}
+		if _, ok := data["email"]; ok {
+			return nil, ErrForbidden
+		}
 	}
 	if data == nil {
 		data = models.Record{}
 	}
-	// Passwords are never a regular schema field.  A superuser may reset an
-	// auth-record password through the generic record endpoint; store only an
-	// Argon2 hash and rotate token_key to invalidate existing sessions.
+	// Passwords are never a regular schema field.
+	// - A superuser may reset any auth-record password directly.
+	// - A non-superuser updating their own auth record must supply "oldPassword" matching the stored Argon2id hash.
+	// In both cases we store only an Argon2 hash and rotate token_key to invalidate existing sessions.
 	if col.Type == "auth" {
 		if rawPassword, supplied := data["password"]; supplied {
-			if claims == nil || claims.Role != "superuser" {
-				return nil, ErrForbidden
+			isSuper := claims != nil && claims.Role == "superuser"
+			if !isSuper {
+				rawOld, hasOld := data["oldPassword"]
+				if !hasOld {
+					rawOld, hasOld = data["old_password"]
+				}
+				oldPass, _ := rawOld.(string)
+				if claims == nil || oldPass == "" {
+					return nil, ErrForbidden
+				}
+				var storedHash string
+				idCheck, idCheckErr := parseRecordID(col, rawID)
+				if idCheckErr != nil {
+					return nil, idCheckErr
+				}
+				if err := s.pool.QueryRow(ctx, fmt.Sprintf(`SELECT COALESCE(password_hash, '') FROM "%s" WHERE "id" = $1`, col.Name), idCheck).Scan(&storedHash); err != nil {
+					return nil, ErrRecordNotFound
+				}
+				if ok, vErr := VerifyPassword(oldPass, storedHash); vErr != nil || !ok {
+					return nil, ErrForbidden
+				}
 			}
+			delete(data, "oldPassword")
+			delete(data, "old_password")
 			password, ok := rawPassword.(string)
 			if !ok || len(password) < 8 {
 				return nil, fmt.Errorf("%w: password must be at least 8 characters", ErrInvalidInput)
@@ -267,6 +323,9 @@ func (s *RecordService) Update(ctx context.Context, colName string, rawID string
 			data["token_key"] = GenerateFromPattern("[a-zA-Z0-9]{50}")
 			allowed["password_hash"] = models.FieldDef{Name: "password_hash", Type: "text"}
 			allowed["token_key"] = models.FieldDef{Name: "token_key", Type: "text"}
+		} else {
+			delete(data, "oldPassword")
+			delete(data, "old_password")
 		}
 	}
 	// Autodate fields are strictly server-managed: strip any client-supplied value,
@@ -298,6 +357,7 @@ func (s *RecordService) Update(ctx context.Context, colName string, rawID string
 		// Re-enforce protected fields after hook mutations for non-superusers.
 		if col.Type == "auth" && (claims == nil || claims.Role != "superuser") {
 			delete(data, "verified")
+			delete(data, "email")
 		}
 	}
 
@@ -410,16 +470,40 @@ func (s *RecordService) Delete(ctx context.Context, colName string, rawID string
 	}
 	return nil
 }
+func sanitizePublishedRecord(record any) any {
+	switch r := record.(type) {
+	case models.Record:
+		clean := make(models.Record, len(r))
+		for k, v := range r {
+			if k != "password_hash" && k != "token_key" {
+				clean[k] = v
+			}
+		}
+		return clean
+	case map[string]any:
+		clean := make(map[string]any, len(r))
+		for k, v := range r {
+			if k != "password_hash" && k != "token_key" {
+				clean[k] = v
+			}
+		}
+		return clean
+	default:
+		return record
+	}
+}
+
 func (s *RecordService) publish(action, colName string, record any) {
+	safeRecord := sanitizePublishedRecord(record)
 	if s.hub != nil {
 		s.hub.Publish(realtime.Event{
 			Action:     action,
 			Collection: colName,
-			Record:     record,
+			Record:     safeRecord,
 		})
 	}
 	if s.webhooks != nil {
-		s.webhooks.DispatchAsync(colName, action, record)
+		s.webhooks.DispatchAsync(colName, action, safeRecord)
 	}
 }
 

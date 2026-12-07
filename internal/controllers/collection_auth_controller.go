@@ -46,7 +46,7 @@ func (h *CollectionAuthController) Register(c echo.Context) error {
 		return response.Error(c, http.StatusBadRequest, "INVALID_JSON", "invalid request body")
 	}
 	claims := middlewares.GetAuthClaims(c)
-	if err := services.EvalCreateRule(col, claims, raw); err != nil {
+	if err := services.EvalCreateRuleWithDB(c.Request().Context(), h.pool, col, claims, raw); err != nil {
 		return response.Error(c, http.StatusForbidden, "FORBIDDEN", "access denied by create api rule")
 	}
 

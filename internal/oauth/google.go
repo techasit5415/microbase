@@ -32,8 +32,23 @@ func (g *GoogleProvider) AuthURL(state string) string {
 	return g.cfg.AuthCodeURL(state, oauth2.AccessTypeOffline)
 }
 
+func (g *GoogleProvider) AuthURLWithPKCE(state, codeVerifier string) string {
+	if codeVerifier == "" {
+		return g.AuthURL(state)
+	}
+	return g.cfg.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.S256ChallengeOption(codeVerifier))
+}
+
 func (g *GoogleProvider) ExchangeUser(ctx context.Context, code string) (*ExternalUser, error) {
-	token, err := g.cfg.Exchange(ctx, code)
+	return g.ExchangeUserWithPKCE(ctx, code, "")
+}
+
+func (g *GoogleProvider) ExchangeUserWithPKCE(ctx context.Context, code, codeVerifier string) (*ExternalUser, error) {
+	var opts []oauth2.AuthCodeOption
+	if codeVerifier != "" {
+		opts = append(opts, oauth2.VerifierOption(codeVerifier))
+	}
+	token, err := g.cfg.Exchange(ctx, code, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("google token exchange: %w", err)
 	}
@@ -69,9 +84,11 @@ func (g *GoogleProvider) ExchangeUser(ctx context.Context, code string) (*Extern
 		return nil, fmt.Errorf("google account email is not verified")
 	}
 
+	verified := true
 	return &ExternalUser{
 		Provider:       "google",
 		ProviderUserID: profile.Sub,
 		Email:          profile.Email,
+		EmailVerified:  &verified,
 	}, nil
 }

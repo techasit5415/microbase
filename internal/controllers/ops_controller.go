@@ -453,6 +453,7 @@ var (
 	commentVectorExtRe = regexp.MustCompile(`(?i)\bCOMMENT\s+ON\s+EXTENSION\s+"?vector"?\b`)
 	vectorColumnTypeRe = regexp.MustCompile(`(?i)(?:\b(?:public\.)?vector\s*\(\s*\d+\s*\)|::(?:public\.)?vector\b)`)
 	copyProgramSQLRe   = regexp.MustCompile(`(?i)\bCOPY\b[^;]*\bPROGRAM\b`)
+	pgDumpRestrictRe   = regexp.MustCompile(`^\\(?:un)?restrict\s+[A-Za-z0-9]+$`)
 )
 
 // validateSQLBackupForRestore blocks dangerous psql meta-commands (e.g. \!, \i, \copy, \o, \connect)
@@ -483,7 +484,11 @@ func validateSQLBackupForRestore(path string) error {
 			continue
 		}
 		if strings.HasPrefix(trimmed, `\`) {
-			// Disallow all psql backslash meta-commands outside COPY data blocks (prevents \!, \i, \o, \g |cmd, \copy, \connect).
+			// Allow PostgreSQL 17.6+/18+ pg_dump's own anti-injection sandbox guard (\restrict / \unrestrict <alnum_key>),
+			// while rejecting all other psql backslash meta-commands (\!, \i, \o, \g |cmd, \copy, \connect).
+			if pgDumpRestrictRe.MatchString(trimmed) {
+				continue
+			}
 			return fmt.Errorf("backup rejected at line %d: psql meta-commands (%q) are not allowed for security", lineNum, trimmed[:min(24, len(trimmed))])
 		}
 		if copyProgramSQLRe.MatchString(trimmed) {

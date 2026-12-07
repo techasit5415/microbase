@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -34,6 +35,7 @@ type customRoute struct {
 	fn               goja.Callable
 	file             string
 	requireAuth      bool
+	authCollection   string
 	requireSuperuser bool
 }
 
@@ -145,6 +147,84 @@ func (e *Engine) RegisterRoutes(ec *echo.Echo, mws ...echo.MiddlewareFunc) {
 	}
 }
 
+func decodeHookAuthClaims(rawClaims any) (id, email, role, collection string, isSuperuser bool) {
+	if rawClaims == nil {
+		return "", "", "", "", false
+	}
+	var cm map[string]any
+	if m, ok := rawClaims.(map[string]any); ok {
+		cm = m
+	} else if b, err := json.Marshal(rawClaims); err == nil {
+		_ = json.Unmarshal(b, &cm)
+	}
+	if len(cm) == 0 {
+		return "", "", "", "", false
+	}
+	strField := func(keys ...string) string {
+		for _, k := range keys {
+			if v, ok := cm[k]; ok && v != nil {
+				s := strings.TrimSpace(fmt.Sprint(v))
+				if s != "" && s != "<nil>" {
+					return s
+				}
+			}
+		}
+		return ""
+	}
+	id = strField("record_id", "RecordID", "user_id", "UserID", "id", "ID")
+	email = strField("email", "Email")
+	role = strField("role", "Role")
+	collection = strField("collection", "Collection")
+	if b, ok := cm["is_superuser"].(bool); ok && b {
+		isSuperuser = true
+	}
+	if b, ok := cm["IsSuperuser"].(bool); ok && b {
+		isSuperuser = true
+	}
+	if strings.EqualFold(role, "superuser") {
+		isSuperuser = true
+	}
+	return id, email, role, collection, isSuperuser
+}
+
+func newHookSafeHTTPClient(timeout time.Duration) *http.Client {
+	allowPriv := func() bool {
+		v := strings.ToLower(strings.TrimSpace(os.Getenv("ALLOW_PRIVATE_WEBHOOKS")))
+		return v == "1" || v == "true" || v == "yes"
+	}
+	isBlocked := func(ip net.IP) bool {
+		return ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified()
+	}
+	dialer := &net.Dialer{Timeout: 3 * time.Second, KeepAlive: 15 * time.Second}
+	return &http.Client{
+		Timeout: timeout,
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				if allowPriv() {
+					return dialer.DialContext(ctx, network, addr)
+				}
+				host, port, err := net.SplitHostPort(addr)
+				if err != nil {
+					return nil, fmt.Errorf("invalid target address: %w", err)
+				}
+				ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+				if err != nil || len(ips) == 0 {
+					return nil, fmt.Errorf("failed to resolve host %q", host)
+				}
+				for _, ipAddr := range ips {
+					if isBlocked(ipAddr.IP) {
+						return nil, fmt.Errorf("outbound request to private/internal IP %s is blocked", ipAddr.IP.String())
+					}
+				}
+				return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+			},
+		},
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
 func (e *Engine) invokeRoute(route customRoute, c echo.Context) error {
 	if route.requireAuth || route.requireSuperuser {
 		rawClaims := c.Get("auth_claims")
@@ -156,23 +236,22 @@ func (e *Engine) invokeRoute(route customRoute, c echo.Context) error {
 				"data":    map[string]any{},
 			})
 		}
-		if route.requireSuperuser {
-			var cm map[string]any
-			if b, err := json.Marshal(rawClaims); err == nil {
-				_ = json.Unmarshal(b, &cm)
-			}
-			isSuper, _ := cm["is_superuser"].(bool)
-			if !isSuper {
-				isSuper, _ = cm["IsSuperuser"].(bool)
-			}
-			if !isSuper {
-				return c.JSON(http.StatusForbidden, map[string]any{
-					"status":  http.StatusForbidden,
-					"code":    "FORBIDDEN",
-					"message": "Only superusers can perform this action.",
-					"data":    map[string]any{},
-				})
-			}
+		_, _, _, claimCol, isSuper := decodeHookAuthClaims(rawClaims)
+		if route.requireSuperuser && !isSuper {
+			return c.JSON(http.StatusForbidden, map[string]any{
+				"status":  http.StatusForbidden,
+				"code":    "FORBIDDEN",
+				"message": "Only superusers can perform this action.",
+				"data":    map[string]any{},
+			})
+		}
+		if route.authCollection != "" && !isSuper && claimCol != route.authCollection {
+			return c.JSON(http.StatusForbidden, map[string]any{
+				"status":  http.StatusForbidden,
+				"code":    "FORBIDDEN",
+				"message": fmt.Sprintf("The request requires valid %q record authorization token.", route.authCollection),
+				"data":    map[string]any{},
+			})
 		}
 	}
 
@@ -448,6 +527,9 @@ func (e *Engine) registerGlobals() {
 					switch kind.String() {
 					case "requireAuth":
 						cr.requireAuth = true
+						if colVal := mwObj.Get("collection"); colVal != nil && !goja.IsUndefined(colVal) && !goja.IsNull(colVal) {
+							cr.authCollection = strings.TrimSpace(colVal.String())
+						}
 					case "requireSuperuserAuth":
 						cr.requireAuth = true
 						cr.requireSuperuser = true
@@ -516,7 +598,7 @@ func (e *Engine) registerGlobals() {
 				req.Header.Set(k, fmt.Sprint(v))
 			}
 		}
-		resp, err := (&http.Client{Timeout: 4 * time.Second}).Do(req)
+		resp, err := newHookSafeHTTPClient(4 * time.Second).Do(req)
 		if err != nil {
 			panic(e.vm.NewGoError(err))
 		}

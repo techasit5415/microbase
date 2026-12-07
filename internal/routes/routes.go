@@ -132,6 +132,7 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 		}
 		fileStorage := storage.NewSwitchableStorage(storageDir, savedS3)
 		fileCtrl := controllers.NewFileController(fileStorage, authService)
+		fileCtrl.SetAccessServices(colService, recService)
 		systemCtrl := controllers.NewSystemController(pool)
 		webhookCtrl := controllers.NewWebhookController(webhookService)
 		openapiCtrl := controllers.NewOpenAPIController(colService)
@@ -222,6 +223,7 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 		api.POST("/files", fileCtrl.Upload, middlewares.RequireAuth(authService))
 		api.POST("/files/token", fileCtrl.CreateToken, middlewares.RequireAuth(authService))
 		api.GET("/files/:filename", fileCtrl.Serve)
+		api.GET("/files/:collection/:recordId/:filename", fileCtrl.Serve)
 		api.GET("/system/:table", systemCtrl.List, adminOnly)
 		api.POST("/system/:table", systemCtrl.Create, adminOnly)
 		api.PATCH("/system/:table/:id", systemCtrl.Update, adminOnly)
