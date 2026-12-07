@@ -24,8 +24,9 @@ func TestIPRestrictionsAndProxyHeaders(t *testing.T) {
 	SetCachedAppSettings(s)
 	e := echo.New()
 	req := httptest.NewRequest("GET", "/", nil)
-	req.Header.Set("X-Real-IP", "192.168.1.2, 10.0.0.1")
-	if got := RealClientIP(e.NewContext(req, httptest.NewRecorder())); got != "192.168.1.2" {
+	req.RemoteAddr = "127.0.0.1:12345"
+	req.Header.Set("X-Real-IP", "203.0.113.9, 10.0.0.1")
+	if got := RealClientIP(e.NewContext(req, httptest.NewRecorder())); got != "203.0.113.9" {
 		t.Fatal(got)
 	}
 }

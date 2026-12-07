@@ -116,8 +116,18 @@ func TestRealClientIPIgnoresSpoofedHeadersWhenTrustedProxyDisabled(t *testing.T)
 	cfg.TrustedProxy.Enabled = true
 	cfg.TrustedProxy.Headers = []string{"X-Forwarded-For"}
 	SetCachedAppSettings(cfg)
-	if got := RealClientIP(c); got != "127.0.0.1" {
-		t.Fatalf("expected forwarded IP 127.0.0.1 when TrustedProxy enabled, got %q", got)
+	// Direct peer 203.0.113.5 is not a trusted proxy, so spoofed header must be ignored.
+	if got := RealClientIP(c); got != "203.0.113.5" {
+		t.Fatalf("expected direct peer IP 203.0.113.5 from untrusted peer, got %q", got)
+	}
+
+	// From a trusted proxy peer, parse right-to-left so leftmost spoofed IP is ignored.
+	reqProxy := httptest.NewRequest(http.MethodGet, "/api/auth/login", nil)
+	reqProxy.RemoteAddr = "10.0.0.5:54321"
+	reqProxy.Header.Set("X-Forwarded-For", "127.0.0.1, 203.0.113.50")
+	cProxy := e.NewContext(reqProxy, httptest.NewRecorder())
+	if got := RealClientIP(cProxy); got != "203.0.113.50" {
+		t.Fatalf("expected real client IP 203.0.113.50 from trusted proxy, got %q", got)
 	}
 }
 

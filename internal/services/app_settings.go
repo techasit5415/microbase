@@ -18,8 +18,9 @@ type BatchSettings struct {
 }
 
 type TrustedProxySettings struct {
-	Enabled bool     `json:"enabled"`
-	Headers []string `json:"headers"`
+	Enabled      bool     `json:"enabled"`
+	Headers      []string `json:"headers"`
+	TrustedCIDRs []string `json:"trusted_cidrs,omitempty"`
 }
 
 type SuperuserIPSettings struct {
@@ -115,33 +116,85 @@ func LoadAppSettingsFromDB(ctx context.Context, pool *pgxpool.Pool) AppSettings 
 	return def
 }
 
-// RealClientIP extracts the client IP respecting TrustedProxy headers only when TrustedProxy.Enabled is true.
-// When TrustedProxy is disabled, it ignores X-Forwarded-For / X-Real-IP and uses the direct peer RemoteAddr.
+// RealClientIP extracts the client IP respecting TrustedProxy headers only when TrustedProxy.Enabled is true
+// and the direct peer (RemoteAddr) is a trusted proxy.
+// When TrustedProxy is disabled or the peer is untrusted, it ignores forwarded headers and uses RemoteAddr.
 func RealClientIP(c echo.Context) string {
+	remoteIP := extractRemoteIP(c.Request().RemoteAddr)
 	s := GetCachedAppSettings()
-	if s.TrustedProxy.Enabled {
+	if s.TrustedProxy.Enabled && isTrustedProxyPeer(remoteIP, s.TrustedProxy.TrustedCIDRs) {
 		for _, hdr := range s.TrustedProxy.Headers {
 			hdr = strings.TrimSpace(hdr)
 			if hdr == "" {
 				continue
 			}
 			if val := strings.TrimSpace(c.Request().Header.Get(hdr)); val != "" {
-				parts := strings.Split(val, ",")
-				first := strings.TrimSpace(parts[0])
-				if first != "" {
-					return first
+				if ip := extractClientIPFromHeader(val, s.TrustedProxy.TrustedCIDRs); ip != "" {
+					return ip
 				}
 			}
 		}
 	}
-	remote := strings.TrimSpace(c.Request().RemoteAddr)
+	if remoteIP != "" {
+		return remoteIP
+	}
+	return c.RealIP()
+}
+
+func extractRemoteIP(remoteAddr string) string {
+	remote := strings.TrimSpace(remoteAddr)
 	if host, _, err := net.SplitHostPort(remote); err == nil && host != "" {
 		return host
 	}
-	if remote != "" {
-		return remote
+	return remote
+}
+
+func isTrustedProxyPeer(ipStr string, trustedCIDRs []string) bool {
+	ip := net.ParseIP(strings.TrimSpace(ipStr))
+	if ip == nil {
+		return false
 	}
-	return c.RealIP()
+	if len(trustedCIDRs) == 0 {
+		return ip.IsLoopback() || ip.IsPrivate()
+	}
+	for _, rule := range trustedCIDRs {
+		rule = strings.TrimSpace(rule)
+		if rule == "" {
+			continue
+		}
+		if _, network, err := net.ParseCIDR(rule); err == nil {
+			if network.Contains(ip) {
+				return true
+			}
+			continue
+		}
+		if allowedIP := net.ParseIP(rule); allowedIP != nil && allowedIP.Equal(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// extractClientIPFromHeader parses a forwarded IP header right-to-left, skipping
+// known trusted proxies, to prevent leftmost-IP spoofing by untrusted clients.
+func extractClientIPFromHeader(headerVal string, trustedCIDRs []string) string {
+	parts := strings.Split(headerVal, ",")
+	var fallback string
+	for i := len(parts) - 1; i >= 0; i-- {
+		candidate := strings.TrimSpace(parts[i])
+		if host, _, err := net.SplitHostPort(candidate); err == nil && host != "" {
+			candidate = host
+		}
+		ip := net.ParseIP(candidate)
+		if ip == nil {
+			continue
+		}
+		fallback = ip.String()
+		if !isTrustedProxyPeer(fallback, trustedCIDRs) {
+			return fallback
+		}
+	}
+	return fallback
 }
 
 // IsSuperuserIPAllowed checks whether clientIP is permitted when SuperuserIPs restriction is enabled.
