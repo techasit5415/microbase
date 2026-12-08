@@ -42,7 +42,7 @@
 			// Clean up any legacy localStorage token from older versions.
 			localStorage.removeItem(ADMIN_TOKEN_KEY);
 			if (hasSuperuser) {
-				const verify = await fetch('/api/auth/me', {
+				const verify = await fetch('/api/superusers/me', {
 					credentials: 'same-origin'
 				});
 				if (verify.ok) {

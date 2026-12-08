@@ -89,9 +89,7 @@ export class CollectionClient<T = Record<string, unknown>> {
   ) {}
 
   private recordsPath(): string {
-    return this.name === 'users'
-      ? '/api/users'
-      : `/api/collections/${encodeURIComponent(this.name)}/records`;
+    return `/api/collections/${encodeURIComponent(this.name)}/records`;
   }
 
   async getList(page = 1, perPage = 20, opts: ListOptions = {}): Promise<ListResult<T>> {
@@ -128,8 +126,7 @@ export class CollectionClient<T = Record<string, unknown>> {
   }
 
   async create(body: Partial<T> & Record<string, unknown>): Promise<T> {
-    const path = this.name === 'users' ? '/api/auth/register' : this.recordsPath();
-    return this.client.send<T>(path, { method: 'POST', body: JSON.stringify(body) });
+    return this.client.send<T>(this.recordsPath(), { method: 'POST', body: JSON.stringify(body) });
   }
 
   async update(id: string | number, body: Partial<T> & Record<string, unknown>): Promise<T> {
@@ -155,10 +152,7 @@ export class CollectionClient<T = Record<string, unknown>> {
   }
 
   async register(body: { email: string; password: string } & Record<string, unknown>): Promise<AuthResult<T>> {
-    const path =
-      this.name === 'users'
-        ? '/api/auth/register'
-        : `/api/collections/${encodeURIComponent(this.name)}/register`;
+    const path = `/api/collections/${encodeURIComponent(this.name)}/register`;
     const res = await this.client.send<AuthResult<T>>(path, {
       method: 'POST',
       body: JSON.stringify(body)
@@ -172,9 +166,7 @@ export class CollectionClient<T = Record<string, unknown>> {
     const path =
       this.name === '_superusers'
         ? '/api/superusers/login'
-        : this.name === 'users'
-          ? '/api/auth/login'
-          : `/api/collections/${encodeURIComponent(this.name)}/auth-with-password`;
+        : `/api/collections/${encodeURIComponent(this.name)}/auth-with-password`;
     const res = await this.client.send<AuthResult<T>>(path, {
       method: 'POST',
       body: JSON.stringify({ email: identity, identity, password })
@@ -185,10 +177,7 @@ export class CollectionClient<T = Record<string, unknown>> {
   }
 
   async authRefresh(): Promise<AuthResult<T>> {
-    const path =
-      this.name === 'users'
-        ? '/api/auth/refresh'
-        : `/api/collections/${encodeURIComponent(this.name)}/auth-refresh`;
+    const path = `/api/collections/${encodeURIComponent(this.name)}/auth-refresh`;
     const res = await this.client.send<AuthResult<T>>(path, { method: 'POST' });
     if (res.token) this.client.authStore.save(res.token, this.client.authStore.record);
     return res;

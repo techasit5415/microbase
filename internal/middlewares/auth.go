@@ -63,6 +63,9 @@ func RequireAuth(authSvc *services.AuthService) echo.MiddlewareFunc {
 			if err := authSvc.VerifySession(c.Request().Context(), claims); err != nil {
 				return response.Error(c, http.StatusUnauthorized, "UNAUTHORIZED", "session revoked or account no longer exists")
 			}
+			if claims.Role == "superuser" && !services.IsSuperuserIPAllowed(services.RealClientIP(c)) {
+				return response.Error(c, http.StatusForbidden, "IP_NOT_ALLOWED", "superuser access is restricted to allowed IP addresses")
+			}
 
 			c.Set(contextUserKey, claims)
 			return next(c)
@@ -115,7 +118,9 @@ func OptionalAuth(authSvc *services.AuthService) echo.MiddlewareFunc {
 			if tokenStr, fromCookie := extractToken(c); tokenStr != "" && !csrfCheckFailed(c, fromCookie) {
 				if claims, err := authSvc.ParseToken(tokenStr); err == nil {
 					if authSvc.VerifySession(c.Request().Context(), claims) == nil {
-						c.Set(contextUserKey, claims)
+						if claims.Role != "superuser" || services.IsSuperuserIPAllowed(services.RealClientIP(c)) {
+							c.Set(contextUserKey, claims)
+						}
 					}
 				}
 			}

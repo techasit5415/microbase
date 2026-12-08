@@ -355,11 +355,15 @@ func sanitizePBHookFilter(filter string, params map[string]any) (string, []any, 
 		ch := trimmed[i]
 		if inSingle {
 			if ch == '\\' && i+1 < n {
+				out.WriteByte(ch)
+				out.WriteByte(trimmed[i+1])
 				i++
 				continue
 			}
 			if ch == '\'' {
 				if i+1 < n && trimmed[i+1] == '\'' {
+					out.WriteByte(ch)
+					out.WriteByte(trimmed[i+1])
 					i++
 					continue
 				}
@@ -370,6 +374,8 @@ func sanitizePBHookFilter(filter string, params map[string]any) (string, []any, 
 		}
 		if inDouble {
 			if ch == '\\' && i+1 < n {
+				out.WriteByte(ch)
+				out.WriteByte(trimmed[i+1])
 				i++
 				continue
 			}

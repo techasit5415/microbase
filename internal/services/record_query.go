@@ -29,9 +29,21 @@ func buildWhereClause(
 		idx = nextRuleIdx
 	}
 
+	// Strip Hidden fields from queryable/filterable/sortable schema for non-superusers (CRIT-03).
+	isSuper := claims != nil && claims.Role == "superuser"
+	queryAllowed := allowed
+	if !isSuper {
+		queryAllowed = make(map[string]models.FieldDef, len(allowed))
+		for k, f := range allowed {
+			if !f.Hidden {
+				queryAllowed[k] = f
+			}
+		}
+	}
+
 	// Exact-match filters (whitelisted against collection schema).
 	for key, val := range opts.Filters {
-		if _, ok := allowed[key]; !ok && !reservedColumns[key] {
+		if _, ok := queryAllowed[key]; !ok && !reservedColumns[key] {
 			return "", nil, idx, fmt.Errorf("%w: unknown filter field %q", ErrInvalidInput, key)
 		}
 		clauses = append(clauses, fmt.Sprintf(`"%s"::text = $%d`, key, idx))
@@ -66,7 +78,7 @@ func buildWhereClause(
 	}
 
 	if strings.TrimSpace(opts.FilterExpr) != "" {
-		fSQL, fArgs, nextIdx, err := ParseFilterToSQLForTable(col.Name, opts.FilterExpr, allowed, claims, nil, idx)
+		fSQL, fArgs, nextIdx, err := ParseFilterToSQLForTable(col.Name, opts.FilterExpr, queryAllowed, claims, nil, idx)
 		if err != nil {
 			return "", nil, 0, fmt.Errorf("%w: %v", ErrInvalidInput, err)
 		}

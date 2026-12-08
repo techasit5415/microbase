@@ -47,7 +47,9 @@ func (h *AdminToolsController) ExecuteSQL(c echo.Context) error {
 	}
 
 	start := time.Now()
-	rows, err := h.pool.Query(c.Request().Context(), q)
+	sqlCtx, sqlCancel := context.WithTimeout(c.Request().Context(), 30*time.Second)
+	defer sqlCancel()
+	rows, err := h.pool.Query(sqlCtx, q)
 	if err != nil {
 		return response.Error(c, http.StatusBadRequest, "SQL_ERROR", err.Error())
 	}

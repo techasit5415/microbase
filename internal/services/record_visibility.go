@@ -24,7 +24,7 @@ func VisibleRecord(col *models.Collection, claims *AuthClaims, rec models.Record
 		if col.Type == "auth" {
 			emailVis, _ := out["email_visibility"].(bool)
 			recID := fmt.Sprint(out["id"])
-			isOwner := claims != nil && (claims.UserID == recID || claims.RecordID == recID)
+			isOwner := claims != nil && claims.Collection == col.Name && (claims.UserID == recID || claims.RecordID == recID)
 			if !emailVis && !isOwner {
 				delete(out, "email")
 			}

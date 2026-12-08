@@ -1,4 +1,4 @@
 package config
 
 // Version is overridden at build time via -ldflags.
-var Version = "v0.14.0"
+var Version = "v0.14.1"

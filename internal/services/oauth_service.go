@@ -514,9 +514,9 @@ func (s *OAuthService) findOrCreateUser(ctx context.Context, authCollection stri
 			LIMIT 1`, authCollection),
 			email,
 		).Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Role, &user.CreatedAt, &user.UpdatedAt)
-		// If an existing password-backed account exists and the OIDC provider did NOT confirm email_verified=true,
-		// refuse silent takeover of the pre-existing account unless already linked in _oauth_accounts.
-		if err == nil && user.PasswordHash != "" && (ext.EmailVerified == nil || !*ext.EmailVerified) {
+		// If an existing account matches by email and the OIDC provider did NOT confirm email_verified=true,
+		// refuse silent takeover of any pre-existing account (password-backed or OAuth-only) unless already linked in _oauth_accounts.
+		if err == nil && (ext.EmailVerified == nil || !*ext.EmailVerified) {
 			return nil, fmt.Errorf("%w: cannot auto-link existing account without verified email claim from provider", ErrForbidden)
 		}
 	}
@@ -551,7 +551,7 @@ func (s *OAuthService) findOrCreateUser(ctx context.Context, authCollection stri
 	_, err = tx.Exec(ctx, `
 		INSERT INTO _oauth_accounts (user_id, provider, provider_user_id, auth_collection)
 		VALUES ($1, $2, $3, $4)
-		ON CONFLICT (provider, provider_user_id) DO UPDATE SET user_id = EXCLUDED.user_id`,
+		ON CONFLICT (provider, provider_user_id) DO UPDATE SET user_id = EXCLUDED.user_id, auth_collection = EXCLUDED.auth_collection`,
 		user.ID, ext.Provider, ext.ProviderUserID, authCollection,
 	)
 	if err != nil {

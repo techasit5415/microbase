@@ -10,8 +10,13 @@ import (
 	"time"
 )
 
+var (
+	_, cgnatNet, _ = net.ParseCIDR("100.64.0.0/10")
+	_, nat64Net, _ = net.ParseCIDR("64:ff9b::/96")
+)
+
 // isBlockedSSRFIP returns true if ip is loopback, private, link-local (including cloud metadata 169.254.169.254),
-// unspecified, or multicast.
+// CGNAT (100.64.0.0/10), NAT64 (64:ff9b::/96), unspecified, or multicast.
 func isBlockedSSRFIP(ip net.IP) bool {
 	if ip == nil {
 		return true
@@ -21,7 +26,9 @@ func isBlockedSSRFIP(ip net.IP) bool {
 		ip.IsLinkLocalUnicast() ||
 		ip.IsLinkLocalMulticast() ||
 		ip.IsMulticast() ||
-		ip.IsUnspecified()
+		ip.IsUnspecified() ||
+		(cgnatNet != nil && cgnatNet.Contains(ip)) ||
+		(nat64Net != nil && nat64Net.Contains(ip))
 }
 
 func allowPrivateOutbound() bool {

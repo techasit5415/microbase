@@ -29,6 +29,19 @@ func (h *SuperuserController) Status(c echo.Context) error {
 	return response.OK(c, map[string]any{"has_superuser": has})
 }
 
+// Me handles GET /api/superusers/me (Superuser only) to verify the active Admin UI session.
+func (h *SuperuserController) Me(c echo.Context) error {
+	claims := middlewares.GetAuthClaims(c)
+	if claims == nil || claims.Role != "superuser" {
+		return response.Error(c, http.StatusUnauthorized, "UNAUTHORIZED", "superuser authentication required")
+	}
+	return response.OK(c, map[string]any{
+		"id":    claims.UserID,
+		"email": claims.Email,
+		"role":  claims.Role,
+	})
+}
+
 func isHTTPSRequest(c echo.Context) bool {
 	if c.IsTLS() {
 		return true

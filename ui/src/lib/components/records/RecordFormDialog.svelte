@@ -651,14 +651,20 @@
 												class="h-9 w-9 rounded border border-border object-cover"
 											/>
 										{/if}
-										<a
-											href={values[field.name]}
-											target="_blank"
-											rel="noreferrer"
-											class="truncate font-mono text-xs text-foreground underline"
-										>
-											{values[field.name]}
-										</a>
+										{#if typeof values[field.name] === 'string' && (/^\/api\/files\//.test(values[field.name]) || /^https?:\/\//i.test(values[field.name]))}
+											<a
+												href={values[field.name]}
+												target="_blank"
+												rel="noopener noreferrer"
+												class="truncate font-mono text-xs text-foreground underline"
+											>
+												{values[field.name]}
+											</a>
+										{:else}
+											<span class="truncate font-mono text-xs text-foreground">
+												{values[field.name]}
+											</span>
+										{/if}
 									</div>
 									<button
 										type="button"

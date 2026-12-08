@@ -33,6 +33,13 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 			h.Set("X-Content-Type-Options", "nosniff")
 			h.Set("X-Frame-Options", "DENY")
 			h.Set("Referrer-Policy", "no-referrer")
+			h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+			if c.IsTLS() || (services.GetCachedAppSettings().TrustedProxy.Enabled && c.Request().Header.Get("X-Forwarded-Proto") == "https") {
+				h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+			}
+			if strings.HasPrefix(c.Request().URL.Path, "/_/") {
+				h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+			}
 			return next(c)
 		}
 	})
@@ -88,7 +95,7 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 			slog.Error("failed to load js hooks", "dir", hooksDir, "error", err)
 		} else {
 			recService.SetHooks(hookEngine)
-			hookEngine.RegisterRoutes(e, middlewares.OptionalAuth(authService))
+			hookEngine.RegisterRoutes(e, middlewares.RateLimit(cacheStore, 100, time.Minute), middlewares.OptionalAuth(authService))
 		}
 		superService := services.NewSuperuserService(pool, authService, cacheStore)
 		oauthService := services.NewOAuthService(pool, cacheStore, authService)
@@ -194,6 +201,7 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 		// /api/collections/:name/{register,auth-with-password,auth-refresh};
 		// no implicit `users` collection or legacy /api/users surface exists.
 		api.GET("/superusers/status", superCtrl.Status)
+		api.GET("/superusers/me", superCtrl.Me, adminOnly)
 		api.POST("/superusers/setup", superCtrl.Setup)
 		api.POST("/superusers/login", superCtrl.Login)
 		api.POST("/collections/_superusers/auth-with-password", superCtrl.Login)

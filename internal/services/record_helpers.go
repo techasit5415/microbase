@@ -238,7 +238,47 @@ func validateFieldConstraints(field models.FieldDef, raw any) error {
 			return err
 		}
 
-	case "file", "relation":
+	case "file":
+		checkFileVal := func(s string) error {
+			s = strings.TrimSpace(s)
+			if s == "" {
+				return nil
+			}
+			// Reject URI schemes (e.g. javascript:, data:, vbscript:) and path traversal in file fields (CRIT-04).
+			if strings.Contains(s, ":") || strings.Contains(s, "..") || strings.ContainsAny(s, "\r\n\x00\\") {
+				return fmt.Errorf("field %q contains an invalid file reference", field.Name)
+			}
+			if strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "/api/files/") {
+				return fmt.Errorf("field %q path must be a filename or /api/files/... path", field.Name)
+			}
+			return nil
+		}
+		switch v := raw.(type) {
+		case string:
+			return checkFileVal(v)
+		case []any:
+			if field.MaxSelect > 0 && len(v) > field.MaxSelect {
+				return fmt.Errorf("field %q exceeds max_select (%d)", field.Name, field.MaxSelect)
+			}
+			for _, item := range v {
+				if err := checkFileVal(fmt.Sprint(item)); err != nil {
+					return err
+				}
+			}
+		case []string:
+			if field.MaxSelect > 0 && len(v) > field.MaxSelect {
+				return fmt.Errorf("field %q exceeds max_select (%d)", field.Name, field.MaxSelect)
+			}
+			for _, item := range v {
+				if err := checkFileVal(item); err != nil {
+					return err
+				}
+			}
+		default:
+			return fmt.Errorf("field %q must be a filename string or array of filenames", field.Name)
+		}
+
+	case "relation":
 		if field.MaxSelect > 1 {
 			switch arr := raw.(type) {
 			case []any:

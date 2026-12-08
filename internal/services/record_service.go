@@ -143,13 +143,13 @@ func (s *RecordService) FindRecordIDsReferencingFile(ctx context.Context, colNam
 		if !models.IsValidIdentifier(fname) {
 			continue
 		}
-		conds = append(conds, fmt.Sprintf(`((jsonb_typeof(to_jsonb("%s")) = 'array' AND to_jsonb("%s") ? $1) OR CAST("%s" AS TEXT) = $1 OR CAST("%s" AS TEXT) LIKE $2)`, fname, fname, fname, fname))
+		conds = append(conds, fmt.Sprintf(`((jsonb_typeof(to_jsonb("%s")) = 'array' AND to_jsonb("%s") ? $1) OR CAST("%s" AS TEXT) = $1 OR CAST("%s" AS TEXT) LIKE $2 ESCAPE '\')`, fname, fname, fname, fname))
 	}
 	if len(conds) == 0 {
 		return nil, nil
 	}
 	query := fmt.Sprintf(`SELECT CAST("id" AS TEXT) FROM "%s" WHERE %s LIMIT 25`, colName, strings.Join(conds, " OR "))
-	rows, err := s.pool.Query(ctx, query, filename, "%/"+filename)
+	rows, err := s.pool.Query(ctx, query, filename, "%/"+escapeLikeLiteral(filename))
 	if err != nil {
 		return nil, err
 	}
@@ -208,13 +208,16 @@ func (s *RecordService) Create(ctx context.Context, colName string, data models.
 		}
 	}
 
+	if err := EvalCreateRuleWithDB(ctx, s.pool, col, claims, data); err != nil {
+		return nil, err
+	}
 	if s.hooks != nil {
 		if err := s.hooks.RunBefore("beforeCreate", col.Name, map[string]any{"collection": col.Name, "data": data}); err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrInvalidInput, err)
 		}
-	}
-	if err := EvalCreateRuleWithDB(ctx, s.pool, col, claims, data); err != nil {
-		return nil, err
+		if err := EvalCreateRuleWithDB(ctx, s.pool, col, claims, data); err != nil {
+			return nil, err
+		}
 	}
 
 	for _, f := range col.Fields {
@@ -241,6 +244,9 @@ func (s *RecordService) Create(ctx context.Context, colName string, data models.
 		args = append(args, val)
 		idx++
 	}
+	if err := s.verifyFileReferencesNotHijacked(ctx, col, data, claims); err != nil {
+		return nil, err
+	}
 
 	insertSQL := fmt.Sprintf(`INSERT INTO "%s" DEFAULT VALUES RETURNING *`, col.Name)
 	if len(cols) > 0 {
@@ -258,7 +264,7 @@ func (s *RecordService) Create(ctx context.Context, colName string, data models.
 	if err != nil {
 		return nil, err
 	}
-	s.publish("create", col.Name, items[0])
+	s.publish(col, "create", col.Name, items[0])
 	return items[0], nil
 }
 
@@ -282,18 +288,29 @@ func (s *RecordService) Update(ctx context.Context, colName string, rawID string
 	}
 	// Passwords are never a regular schema field.
 	// - A superuser may reset any auth-record password directly.
-	// - A non-superuser updating their own auth record must supply "oldPassword" matching the stored Argon2id hash.
+	// - A non-superuser updating their own auth record must pass the collection's update rule,
+	//   own the target record (Collection + RecordID match), and supply "oldPassword" matching the stored Argon2id hash.
 	// In both cases we store only an Argon2 hash and rotate token_key to invalidate existing sessions.
 	if col.Type == "auth" {
 		if rawPassword, supplied := data["password"]; supplied {
 			isSuper := claims != nil && claims.Role == "superuser"
+			password, ok := rawPassword.(string)
+			if !ok || len(password) < 8 {
+				return nil, fmt.Errorf("%w: password must be at least 8 characters", ErrInvalidInput)
+			}
 			if !isSuper {
+				if claims == nil || claims.Collection != col.Name || claims.RecordID != rawID {
+					return nil, ErrForbidden
+				}
+				if _, _, _, preRuleErr := CompileAPIRule(col, "update", claims, data, 1); preRuleErr != nil {
+					return nil, preRuleErr
+				}
 				rawOld, hasOld := data["oldPassword"]
 				if !hasOld {
 					rawOld, hasOld = data["old_password"]
 				}
 				oldPass, _ := rawOld.(string)
-				if claims == nil || oldPass == "" {
+				if oldPass == "" {
 					return nil, ErrForbidden
 				}
 				var storedHash string
@@ -304,16 +321,16 @@ func (s *RecordService) Update(ctx context.Context, colName string, rawID string
 				if err := s.pool.QueryRow(ctx, fmt.Sprintf(`SELECT COALESCE(password_hash, '') FROM "%s" WHERE "id" = $1`, col.Name), idCheck).Scan(&storedHash); err != nil {
 					return nil, ErrRecordNotFound
 				}
+				if storedHash == "" {
+					VerifyDummyPassword(oldPass)
+					return nil, ErrForbidden
+				}
 				if ok, vErr := VerifyPassword(oldPass, storedHash); vErr != nil || !ok {
 					return nil, ErrForbidden
 				}
 			}
 			delete(data, "oldPassword")
 			delete(data, "old_password")
-			password, ok := rawPassword.(string)
-			if !ok || len(password) < 8 {
-				return nil, fmt.Errorf("%w: password must be at least 8 characters", ErrInvalidInput)
-			}
 			hash, hashErr := HashPassword(password)
 			if hashErr != nil {
 				return nil, hashErr
@@ -379,6 +396,9 @@ func (s *RecordService) Update(ctx context.Context, colName string, rawID string
 	if len(setClauses) == 0 {
 		return nil, fmt.Errorf("%w: no fields to update", ErrInvalidInput)
 	}
+	if err := s.verifyFileReferencesNotHijacked(ctx, col, data, claims); err != nil {
+		return nil, err
+	}
 
 	setClauses = append(setClauses, `"updated_at" = NOW()`)
 	args = append(args, idVal)
@@ -413,7 +433,7 @@ func (s *RecordService) Update(ctx context.Context, colName string, rawID string
 		}
 		return nil, ErrRecordNotFound
 	}
-	s.publish("update", col.Name, items[0])
+	s.publish(col, "update", col.Name, items[0])
 	return items[0], nil
 }
 
@@ -470,12 +490,20 @@ func (s *RecordService) Delete(ctx context.Context, colName string, rawID string
 	}
 	return nil
 }
-func sanitizePublishedRecord(record any) any {
+func sanitizePublishedRecord(col *models.Collection, record any) any {
+	hidden := map[string]bool{"password_hash": true, "token_key": true}
+	if col != nil {
+		for _, f := range col.Fields {
+			if f.Hidden {
+				hidden[f.Name] = true
+			}
+		}
+	}
 	switch r := record.(type) {
 	case models.Record:
 		clean := make(models.Record, len(r))
 		for k, v := range r {
-			if k != "password_hash" && k != "token_key" {
+			if !hidden[k] {
 				clean[k] = v
 			}
 		}
@@ -483,7 +511,7 @@ func sanitizePublishedRecord(record any) any {
 	case map[string]any:
 		clean := make(map[string]any, len(r))
 		for k, v := range r {
-			if k != "password_hash" && k != "token_key" {
+			if !hidden[k] {
 				clean[k] = v
 			}
 		}
@@ -493,8 +521,8 @@ func sanitizePublishedRecord(record any) any {
 	}
 }
 
-func (s *RecordService) publish(action, colName string, record any) {
-	safeRecord := sanitizePublishedRecord(record)
+func (s *RecordService) publish(col *models.Collection, action, colName string, record any) {
+	safeRecord := sanitizePublishedRecord(col, record)
 	if s.hub != nil {
 		s.hub.Publish(realtime.Event{
 			Action:     action,
@@ -505,6 +533,78 @@ func (s *RecordService) publish(action, colName string, record any) {
 	if s.webhooks != nil {
 		s.webhooks.DispatchAsync(colName, action, safeRecord)
 	}
+}
+
+// verifyFileReferencesNotHijacked prevents a non-superuser from attaching a filename that is already
+// owned by an existing record they are not authorized to view (prevents NEW-04 File BOLA bypass).
+func (s *RecordService) verifyFileReferencesNotHijacked(ctx context.Context, col *models.Collection, data models.Record, claims *AuthClaims) error {
+	if claims != nil && claims.Role == "superuser" {
+		return nil
+	}
+	var filenames []string
+	for _, f := range col.Fields {
+		if f.Type != "file" {
+			continue
+		}
+		raw, ok := data[f.Name]
+		if !ok || raw == nil {
+			continue
+		}
+		add := func(v string) {
+			v = strings.TrimSpace(v)
+			if v == "" {
+				return
+			}
+			if idx := strings.LastIndexByte(v, '/'); idx >= 0 {
+				v = v[idx+1:]
+			}
+			if v != "" {
+				filenames = append(filenames, v)
+			}
+		}
+		switch v := raw.(type) {
+		case string:
+			add(v)
+		case []any:
+			for _, item := range v {
+				add(fmt.Sprint(item))
+			}
+		case []string:
+			for _, item := range v {
+				add(item)
+			}
+		}
+	}
+	if len(filenames) == 0 || s.collections == nil {
+		return nil
+	}
+	cols, err := s.collections.List(ctx)
+	if err != nil {
+		return ErrForbidden
+	}
+	for _, fname := range filenames {
+		for _, c := range cols {
+			var fileFields []string
+			for _, f := range c.Fields {
+				if f.Type == "file" {
+					fileFields = append(fileFields, f.Name)
+				}
+			}
+			if len(fileFields) == 0 {
+				continue
+			}
+			ids, findErr := s.FindRecordIDsReferencingFile(ctx, c.Name, fileFields, fname)
+			if findErr != nil || len(ids) == 0 {
+				continue
+			}
+			for _, recID := range ids {
+				if _, viewErr := s.GetByID(ctx, c.Name, recID, claims); viewErr != nil {
+					return ErrForbidden
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func parseRecordID(col *models.Collection, rawID string) (any, error) {

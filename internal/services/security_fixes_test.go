@@ -64,7 +64,7 @@ func TestVisibleRecordEnforcesEmailVisibility(t *testing.T) {
 	}
 
 	// Owner can see own email
-	outOwner := VisibleRecord(col, &AuthClaims{UserID: "10", Role: "user"}, recHidden)
+	outOwner := VisibleRecord(col, &AuthClaims{UserID: "10", Collection: col.Name, Role: "user"}, recHidden)
 	if outOwner["email"] != "alice@example.com" {
 		t.Fatalf("expected owner to see own email")
 	}

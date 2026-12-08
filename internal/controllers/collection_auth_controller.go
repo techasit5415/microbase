@@ -153,7 +153,11 @@ func (h *CollectionAuthController) Register(c echo.Context) error {
 	if err != nil {
 		return response.Error(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
 	}
-	return response.Created(c, map[string]any{"token": token, "record": rec})
+	ownerClaims := claims
+	if ownerClaims == nil {
+		ownerClaims = &services.AuthClaims{RecordID: fmt.Sprint(rec["id"]), Collection: col.Name, Email: email, Role: "user"}
+	}
+	return response.Created(c, map[string]any{"token": token, "record": services.VisibleRecord(col, ownerClaims, rec)})
 }
 
 // AuthWithPassword handles POST /api/collections/:name/auth-with-password for any Auth collection.
@@ -208,6 +212,10 @@ func (h *CollectionAuthController) AuthWithPassword(c echo.Context) error {
 		rec[name] = vals[i]
 	}
 
+	if passHash == "" {
+		services.VerifyDummyPassword(req.Password)
+		return response.Error(c, http.StatusUnauthorized, "INVALID_CREDENTIALS", "invalid email or password")
+	}
 	ok, err := services.VerifyPassword(req.Password, passHash)
 	if err != nil || !ok {
 		return response.Error(c, http.StatusUnauthorized, "INVALID_CREDENTIALS", "invalid email or password")
@@ -217,7 +225,8 @@ func (h *CollectionAuthController) AuthWithPassword(c echo.Context) error {
 	if err != nil {
 		return response.Error(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
 	}
-	return response.OK(c, map[string]any{"token": token, "record": rec})
+	ownerClaims := &services.AuthClaims{RecordID: fmt.Sprint(rec["id"]), Collection: col.Name, Email: email, Role: "user"}
+	return response.OK(c, map[string]any{"token": token, "record": services.VisibleRecord(col, ownerClaims, rec)})
 }
 
 // AuthRefresh handles POST /api/collections/:name/auth-refresh.

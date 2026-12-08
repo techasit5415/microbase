@@ -18,9 +18,9 @@ func TestSanitizePublishedRecordStripsAuthSecrets(t *testing.T) {
 		"token_key":     "supersecrettokenkey",
 		"nickname":      "Alice",
 	}
-	cleaned, ok := sanitizePublishedRecord(raw).(models.Record)
+	cleaned, ok := sanitizePublishedRecord(nil, raw).(models.Record)
 	if !ok {
-		t.Fatalf("expected models.Record, got %T", sanitizePublishedRecord(raw))
+		t.Fatalf("expected models.Record, got %T", sanitizePublishedRecord(nil, raw))
 	}
 	if _, exists := cleaned["password_hash"]; exists {
 		t.Fatal("password_hash leaked in published record")

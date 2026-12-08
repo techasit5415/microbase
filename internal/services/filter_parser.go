@@ -135,6 +135,7 @@ type filterParser struct {
 	tableName  string
 	allowed    map[string]models.FieldDef
 	createMode bool
+	isAPIRule  bool
 	claims     *AuthClaims
 	body       map[string]any
 	args       []any
@@ -153,10 +154,20 @@ func ParseFilterToSQLWithBody(expr string, allowed map[string]models.FieldDef, c
 	return ParseFilterToSQLForTable("", expr, allowed, claims, body, startArgIdx)
 }
 
+// ParseAPIRuleFilterToSQL compiles an admin-authored collection API rule expression into parameterized PostgreSQL SQL.
+// Unlike user-supplied ?filter= queries, admin-authored API rules may traverse relations and dynamic @request.auth.* paths.
+func ParseAPIRuleFilterToSQL(tableName, expr string, allowed map[string]models.FieldDef, claims *AuthClaims, body map[string]any, startArgIdx int) (string, []any, int, error) {
+	return parseFilterInternal(tableName, expr, allowed, claims, body, startArgIdx, true)
+}
+
 // ParseFilterToSQLForTable compiles a PocketBase filter expression with an explicit outer table name
 // so relation subqueries (EXISTS) qualify outer columns (e.g. "instances"."email") and never collide
 // with identically named columns on the target table (e.g. "users"."email").
 func ParseFilterToSQLForTable(tableName, expr string, allowed map[string]models.FieldDef, claims *AuthClaims, body map[string]any, startArgIdx int) (string, []any, int, error) {
+	return parseFilterInternal(tableName, expr, allowed, claims, body, startArgIdx, false)
+}
+
+func parseFilterInternal(tableName, expr string, allowed map[string]models.FieldDef, claims *AuthClaims, body map[string]any, startArgIdx int, isAPIRule bool) (string, []any, int, error) {
 	toks, err := tokenizeFilter(expr)
 	if err != nil {
 		return "", nil, startArgIdx, err
@@ -165,6 +176,7 @@ func ParseFilterToSQLForTable(tableName, expr string, allowed map[string]models.
 		toks:      toks,
 		tableName: tableName,
 		allowed:   allowed,
+		isAPIRule: isAPIRule,
 		claims:    claims,
 		body:      body,
 		nextArg:   startArgIdx,
@@ -410,6 +422,9 @@ func isInternalSystemTable(name string) bool {
 }
 
 func (p *filterParser) compileDynamicAuthSQL(authTok fToken, op string, valTok fToken) (string, error) {
+	if !p.isAPIRule && (p.claims == nil || p.claims.Role != "superuser") {
+		return "", fmt.Errorf("dynamic @request.auth field traversal is restricted to API rules and superusers")
+	}
 	rest := authTok.val[len("@request.auth."):]
 	parts := strings.Split(rest, ".")
 	if len(parts) < 1 || len(parts) > 2 {
@@ -503,11 +518,10 @@ func (p *filterParser) compileDynamicAuthSQL(authTok fToken, op string, valTok f
 
 func (p *filterParser) compileRelationPathSQL(relTok fToken, op string, valTok fToken) (string, error) {
 	parts := strings.Split(relTok.val, ".")
-	// A relation traversal can otherwise become a blind oracle against fields
-	// owned by a different collection. Until the target schema and its view
-	// rule are compiled in this path, non-superusers may only compare relation
-	// IDs, never target fields or second-level relations.
-	if (p.claims == nil || p.claims.Role != "superuser") && (len(parts) != 2 || !strings.EqualFold(parts[1], "id")) {
+	// A relation traversal in user-supplied ?filter= can become a blind oracle against fields
+	// owned by a different collection. Admin-authored API rules (p.isAPIRule == true) and superusers
+	// are permitted to traverse relations; non-superuser ?filter= may only compare relation IDs.
+	if !p.isAPIRule && (p.claims == nil || p.claims.Role != "superuser") && (len(parts) != 2 || !strings.EqualFold(parts[1], "id")) {
 		return "", fmt.Errorf("relation field traversal is restricted to superusers")
 	}
 	for _, seg := range parts[1:] {

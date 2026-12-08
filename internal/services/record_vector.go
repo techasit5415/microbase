@@ -17,7 +17,7 @@ func (s *RecordService) VectorSearch(ctx context.Context, colName string, req mo
 
 	allowed := allowedFieldMap(col)
 	field, ok := allowed[req.Field]
-	if !ok || field.Type != "vector" {
+	if !ok || field.Type != "vector" || (field.Hidden && (claims == nil || claims.Role != "superuser")) {
 		return nil, fmt.Errorf("%w: %q is not a vector field", ErrInvalidInput, req.Field)
 	}
 	if len(req.Vector) != field.Dimension {

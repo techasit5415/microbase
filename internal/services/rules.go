@@ -67,7 +67,7 @@ func CompileAPIRule(col *models.Collection, action string, claims *AuthClaims, b
 		return "", nil, startArgIdx, nil
 	}
 
-	sqlExpr, args, nextIdx, err := ParseFilterToSQLWithBody(rule, ruleAllowedFields(col), claims, body, startArgIdx)
+	sqlExpr, args, nextIdx, err := ParseAPIRuleFilterToSQL(col.Name, rule, ruleAllowedFields(col), claims, body, startArgIdx)
 	if err != nil {
 		return "", nil, startArgIdx, fmt.Errorf("%w: invalid api rule %q: %v", ErrForbidden, rule, err)
 	}

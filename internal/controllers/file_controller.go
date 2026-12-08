@@ -152,7 +152,7 @@ func (h *FileController) Serve(c echo.Context) error {
 			cacheKey := fmt.Sprintf("thumb_%dx%d%s_%s", w, hDim, mode, safeName)
 			if cachedRC, cachedCT, err := h.storage.Open(c.Request().Context(), cacheKey); err == nil {
 				defer cachedRC.Close()
-				c.Response().Header().Set("Cache-Control", "public, max-age=2592000")
+				c.Response().Header().Set("Cache-Control", "private, no-store")
 				return c.Stream(http.StatusOK, cachedCT, cachedRC)
 			}
 
@@ -168,7 +168,7 @@ func (h *FileController) Serve(c echo.Context) error {
 			if strings.HasPrefix(contentType, "image/") {
 				if resized, outCT, ok := resizeImageMode(rc, w, hDim, mode); ok {
 					_ = h.storage.Save(c.Request().Context(), cacheKey, outCT, resized)
-					c.Response().Header().Set("Cache-Control", "public, max-age=2592000")
+					c.Response().Header().Set("Cache-Control", "private, no-store")
 					return c.Blob(http.StatusOK, outCT, resized)
 				}
 			}
@@ -219,7 +219,17 @@ func resizeImage(r io.Reader, targetW, targetH int) ([]byte, string, bool) {
 }
 
 func resizeImageMode(r io.Reader, targetW, targetH int, mode string) ([]byte, string, bool) {
-	src, format, err := image.Decode(r)
+	raw, err := io.ReadAll(io.LimitReader(r, maxUploadBytes+1))
+	if err != nil || int64(len(raw)) > maxUploadBytes {
+		return nil, "", false
+	}
+	// Pre-check image dimensions via DecodeConfig before full decode to prevent decompression bomb OOM (MED-05).
+	const maxSourcePixels = 25_000_000 // 25 MP ceiling
+	cfg, _, cfgErr := image.DecodeConfig(bytes.NewReader(raw))
+	if cfgErr != nil || cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > maxSourcePixels {
+		return nil, "", false
+	}
+	src, format, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
 		return nil, "", false
 	}
@@ -357,7 +367,8 @@ func (h *FileController) authorizeFileRecordAccess(ctx context.Context, filename
 
 	cols, err := h.collections.List(ctx)
 	if err != nil {
-		return nil
+		// Fail-closed on database/schema lookup error (NEW-04).
+		return services.ErrForbidden
 	}
 	referenced := false
 	for _, col := range cols {
