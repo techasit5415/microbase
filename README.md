@@ -14,7 +14,7 @@
   - Interactive **ERD Schema Canvas** with field-to-table SVG relation lines, **SQL Console**, **Persistent Logs (`_logs`)**, **Live Rate Limiting Toggle**, **Backups & Restore (`pg_dump`)**, **Crons**, and **Webhooks**.
 - **Security & Auth**:
   - Argon2id password hashing, JWT auth, Refresh, Email Verification, Password Reset, Email Change, 6-digit OTP (5-attempt lockout + rate limiting), MFA, Superuser Impersonation, and OAuth2/OIDC (Google, Discord, Custom IAM) with `redirect_to` origin allowlisting.
-  - **Row-Level API Rules & Hardening**: Secure-by-default rules compiled into parameterized PostgreSQL SQL, AES-256-GCM secrets-at-rest encryption (`ENCRYPTION_KEY`) for SMTP/S3/Redis/OAuth/Webhooks, `HttpOnly; SameSite=Strict` cookie + CSRF header auth for the Admin UI, instant JWT session revocation on password change/reset or account deletion, direct-IP rate limiting, sensitive column/system-table filter protection, authenticated file uploads, outbound SSRF protection (`ALLOW_PRIVATE_WEBHOOKS=true` opt-in), SSE per-IP limits, global security headers, and automated `govulncheck` + `npm audit` CI.
+  - **Row-Level API Rules & Hardening (`v0.14.0+`)**: Secure-by-default rules compiled into parameterized PostgreSQL SQL, server-side field constraint enforcement (`select` values, regex `pattern`, `min`/`max`, `only_int`, `only_domains`/`except_domains`), AES-256-GCM secrets-at-rest encryption (`ENCRYPTION_KEY`) for SMTP/S3/Redis/OAuth/Webhooks, `HttpOnly; SameSite=Strict` cookie + CSRF header auth for the Admin UI, S256 PKCE OAuth2/OIDC with verified-email takeover protection, constant-time Argon2id dummy login guard, instant JWT + File Token + SSE stream revocation on password rotation or account deletion, record-level File BOLA enforcement, right-to-left Trusted Proxy CIDR validation, outbound SSRF protection (`ALLOW_PRIVATE_WEBHOOKS=true` opt-in), optional Ed25519 self-updater signature verification, and SHA-pinned `govulncheck` + `npm audit` CI.
 
 ---
 
@@ -39,7 +39,7 @@ cp microbase.conf.example microbase.conf
 # 3. Build Frontend & Single Go Binary
 cd ui && npm ci && npm run build && cd ..
 CGO_ENABLED=0 go build -trimpath \
-  -ldflags="-s -w -X github.com/techasit5415/microbase/internal/config.Version=v0.12.27" \
+  -ldflags="-s -w -X github.com/techasit5415/microbase/internal/config.Version=v0.14.0" \
   -o microbase ./cmd/server
 
 # 4. Run Microbase

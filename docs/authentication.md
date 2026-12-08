@@ -68,7 +68,7 @@ Configure providers in `/_/` -> **Collections -> `users` -> ⚙️ -> Options ->
 For standard OIDC providers (Keycloak, Authentik, Auth0, Okta, Google):
 - Fill **Client ID**, **Client Secret**, and **OIDC Issuer URL**.
 - Leave **Auth URL**, **Token URL**, and **UserInfo URL** blank for automatic discovery via `<issuer_url>/.well-known/openid-configuration`, or set them explicitly if needed.
-- **Strict Verification**: When OIDC discovery is enabled, `id_token` signature, audience, issuer, and expiry verification is mandatory (fail-closed — invalid tokens are rejected immediately). For Google and Discord providers, the provider must report a verified email (`email_verified: true` / `verified: true`) before account linking is permitted.
+- **Strict Verification & PKCE (`v0.14.0+`)**: All OAuth2/OIDC providers use single-use state + RFC 7636 `S256` PKCE. When OIDC discovery is enabled, `id_token` signature, audience, issuer, and expiry verification is mandatory (fail-closed). External providers must report a verified email (`email_verified: true` / `verified: true`) before auto-linking an existing password-backed account, and every newly created OAuth user receives a unique 50-char `token_key`.
 
 ### KMITL Science IAM (`scikmitl`) & Custom University IAM
 

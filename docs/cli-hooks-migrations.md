@@ -9,7 +9,7 @@ microbase [command] [flags]
 ### Commands
 - `microbase serve` *(default)* — Start the Microbase HTTP server (auto-creates `microbase.conf` with random `JWT_SECRET` & `ENCRYPTION_KEY` on first run if no config file exists).
 - `microbase init-config [--path <file>] [--force]` — Generate `microbase.conf` (mode `0600`) at `/etc/microbase/microbase.conf` (Linux/macOS) or `%ProgramData%\microbase\microbase.conf` (Windows).
-- `microbase update [--check] [--dry-run] [--to <tag>]` *(or `--update`)* — Check, dry-run verify (download + SHA-256 + binary check without modifying the executable), or self-update the binary from GitHub Releases with **mandatory fail-closed SHA-256 verification** (`checksums.txt`), 256 MB cap, and atomic swap. Also available in the Admin UI at **Settings → Application → System Update**.
+- `microbase update [--check] [--dry-run] [--to <tag>]` *(or `--update`)* — Check, dry-run verify (download + SHA-256 + optional Ed25519 signature via `UPDATE_SIGNING_PUBLIC_KEY` + binary check without modifying the executable), or self-update the binary from GitHub Releases with **mandatory fail-closed SHA-256 verification** (`checksums.txt`), 256 MB cap, and atomic swap. Also available in the Admin UI at **Settings → Application → System Update**.
 - `microbase superuser upsert <email> <password>` — Create or reset a superuser account directly from the CLI.
 - `microbase migrate <up|down|status|create <name>|snapshot>` — File-based PostgreSQL & schema migrations.
 - `microbase version` *(or `-v` / `--version`)* — Print current version and exit.

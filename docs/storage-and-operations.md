@@ -3,8 +3,8 @@
 ## File Storage (Local Disk & Hot-Swappable S3)
 
 - **Upload**: `POST /api/files` (`multipart/form-data` with field `file`, max 20 MB, **requires `Authorization: Bearer <token>`**).
-- **File Token**: `POST /api/files/token` (**requires `Authorization: Bearer <token>`**) mints a 2-minute scoped `?token=` for protected downloads.
-- **Download**: `GET /api/files/:filename` (pass `?protected=1` with `?token=` or Bearer auth to enforce access control).
+- **File Token**: `POST /api/files/token` (**requires `Authorization: Bearer <token>`**) mints a 2-minute session-bound `?token=` for protected downloads (automatically invalidated if the user's `token_key` rotates or account is deleted).
+- **Download**: `GET /api/files/:filename` or `GET /api/files/:collection/:recordId/:filename` (requires Bearer auth or `?token=`; automatically enforces the owning record's `view` API rule to prevent cross-user BOLA downloads).
 - **On-the-fly Image Thumbnails**: Append `?thumb=WxH` (e.g. `?thumb=100x100` or `?thumb=480x0`) using preset dimensions (`32..1024`) for JPEG/PNG resizing.
 
 ### Connecting S3 / Cloudflare R2 / MinIO
@@ -62,7 +62,7 @@ Configure per-path-prefix rate limits at **Settings → Application** (`/_/setti
 - Toggle `enabled: false` live (for example, during load testing or bulk imports) without restarting the server.
 - Changes persist to `_settings` (`rate_limit_rules`) and are reloaded automatically on startup.
 - `/api/settings/ratelimits` is always exempt from rate limiting so superusers can never lock themselves out.
-- **Anti-Spoofing IP Extraction**: Rate limiting and `SuperuserIPs` allowlists always use the direct peer socket IP (`RemoteAddr`) unless **Trusted Proxy** is explicitly enabled in Application Settings.
+- **Anti-Spoofing IP Extraction**: Rate limiting and `SuperuserIPs` allowlists always use the direct peer socket IP (`RemoteAddr`) unless **Trusted Proxy** is explicitly enabled and the peer matches `trusted_cidrs` (or a private/loopback reverse proxy), parsing `X-Forwarded-For` right-to-left (`v0.14.0+`). Superuser login aliases (`/api/superusers/login`, `/api/collections/_superusers/auth-with-password`, `/api/admins/auth-with-password`) share one unified rate-limit bucket.
 - **Memory & SSE Bounds**: In-memory cache automatically evicts expired keys every minute (100,000-key ceiling), and `/api/realtime` enforces a ceiling of 20 concurrent SSE connections per IP (1,000 global, returning `429 Too Many Requests`).
 
 ---
