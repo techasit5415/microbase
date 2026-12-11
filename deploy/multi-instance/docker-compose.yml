@@ -1,0 +1,60 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./init-dbs.sql:/docker-entrypoint-initdb.d/init-dbs.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  microbase-printer:
+    image: ${MICROBASE_IMAGE:-ghcr.io/techasit5415/microbase:latest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${PRINTER_PORT:-5415}:5415"
+    environment:
+      PORT: "5415"
+      DATABASE_URL: "postgres://${PRINTER_DB_USER:-microbase_printer}:${PRINTER_DB_PASSWORD:-printer_secret_change_me}@postgres:5432/microbase_printer?sslmode=disable"
+      JWT_SECRET: "${PRINTER_JWT_SECRET:?Set PRINTER_JWT_SECRET in .env}"
+      CORS_ORIGINS: "${PRINTER_CORS_ORIGINS:-http://localhost:5415}"
+      APP_URL: "${PRINTER_APP_URL:-http://localhost:5415}"
+      DATA_DIR: "/app/storage"
+      HOOKS_DIR: "/app/mb_hooks"
+    volumes:
+      - printer_storage:/app/storage
+      - ./hooks/printer:/app/mb_hooks:ro
+
+  microbase-initd:
+    image: ${MICROBASE_IMAGE:-ghcr.io/techasit5415/microbase:latest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${INITD_PORT:-5416}:5415"
+    environment:
+      PORT: "5415"
+      DATABASE_URL: "postgres://${INITD_DB_USER:-microbase_initd}:${INITD_DB_PASSWORD:-initd_secret_change_me}@postgres:5432/microbase_initd?sslmode=disable"
+      JWT_SECRET: "${INITD_JWT_SECRET:?Set INITD_JWT_SECRET in .env}"
+      CORS_ORIGINS: "${INITD_CORS_ORIGINS:-http://localhost:5416}"
+      APP_URL: "${INITD_APP_URL:-http://localhost:5416}"
+      DATA_DIR: "/app/storage"
+      HOOKS_DIR: "/app/mb_hooks"
+    volumes:
+      - initd_storage:/app/storage
+      - ./hooks/initd:/app/mb_hooks:ro
+
+volumes:
+  pg_data:
+  printer_storage:
+  initd_storage:

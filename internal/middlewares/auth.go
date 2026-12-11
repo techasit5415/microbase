@@ -2,6 +2,8 @@ package middlewares
 
 import (
 	"net/http"
+	"net/url"
+	"os"
 	"strings"
 
 	"github.com/labstack/echo/v4"
@@ -19,6 +21,9 @@ func isSafeHTTPMethod(m string) bool {
 }
 
 func extractToken(c echo.Context) (string, bool) {
+	if apiKey := strings.TrimSpace(c.Request().Header.Get("X-API-Key")); apiKey != "" {
+		return apiKey, false
+	}
 	header := c.Request().Header.Get("Authorization")
 	if strings.HasPrefix(header, "Bearer ") {
 		return strings.TrimSpace(strings.TrimPrefix(header, "Bearer ")), false
@@ -56,12 +61,9 @@ func RequireAuth(authSvc *services.AuthService) echo.MiddlewareFunc {
 				return response.Error(c, http.StatusForbidden, "CSRF_FAILED", "missing required X-Requested-With header for cookie-authenticated request")
 			}
 
-			claims, err := authSvc.ParseToken(tokenStr)
+			claims, err := authSvc.ResolveToken(c.Request().Context(), tokenStr)
 			if err != nil {
 				return response.Error(c, http.StatusUnauthorized, "UNAUTHORIZED", "invalid or expired token")
-			}
-			if err := authSvc.VerifySession(c.Request().Context(), claims); err != nil {
-				return response.Error(c, http.StatusUnauthorized, "UNAUTHORIZED", "session revoked or account no longer exists")
 			}
 			if claims.Role == "superuser" && !services.IsSuperuserIPAllowed(services.RealClientIP(c)) {
 				return response.Error(c, http.StatusForbidden, "IP_NOT_ALLOWED", "superuser access is restricted to allowed IP addresses")
@@ -116,15 +118,91 @@ func OptionalAuth(authSvc *services.AuthService) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
 			if tokenStr, fromCookie := extractToken(c); tokenStr != "" && !csrfCheckFailed(c, fromCookie) {
-				if claims, err := authSvc.ParseToken(tokenStr); err == nil {
-					if authSvc.VerifySession(c.Request().Context(), claims) == nil {
-						if claims.Role != "superuser" || services.IsSuperuserIPAllowed(services.RealClientIP(c)) {
-							c.Set(contextUserKey, claims)
-						}
+				if claims, err := authSvc.ResolveToken(c.Request().Context(), tokenStr); err == nil {
+					if claims.Role != "superuser" || services.IsSuperuserIPAllowed(services.RealClientIP(c)) {
+						c.Set(contextUserKey, claims)
 					}
 				}
 			}
 			return next(c)
+		}
+	}
+}
+
+// RequireAllowedOrigin enforces Origin / Referer / Sec-Fetch-Site allowlist checks on state-changing
+// auth requests (including application/json POSTs) to prevent Login CSRF while permitting non-browser clients.
+func RequireAllowedOrigin() echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			if isSafeHTTPMethod(c.Request().Method) {
+				return next(c)
+			}
+
+			corsRaw := strings.TrimSpace(os.Getenv("CORS_ORIGINS"))
+			allowWildcard := false
+			var allowedOrigins []string
+			if corsRaw != "" {
+				for _, item := range strings.Split(corsRaw, ",") {
+					trimmed := strings.TrimRight(strings.TrimSpace(item), "/")
+					if trimmed == "*" {
+						allowWildcard = true
+					} else if trimmed != "" {
+						allowedOrigins = append(allowedOrigins, trimmed)
+					}
+				}
+			}
+
+			origin := strings.TrimRight(strings.TrimSpace(c.Request().Header.Get("Origin")), "/")
+			if origin == "" {
+				if ref := strings.TrimSpace(c.Request().Header.Get("Referer")); ref != "" {
+					if ru, err := url.Parse(ref); err == nil && ru.Scheme != "" && ru.Host != "" {
+						origin = ru.Scheme + "://" + ru.Host
+					}
+				}
+			}
+
+			if origin == "" {
+				if strings.EqualFold(strings.TrimSpace(c.Request().Header.Get("Sec-Fetch-Site")), "cross-site") && !allowWildcard {
+					return response.Error(c, http.StatusForbidden, "ORIGIN_NOT_ALLOWED", "cross-site auth request blocked")
+				}
+				return next(c)
+			}
+
+			if strings.EqualFold(origin, "null") {
+				return response.Error(c, http.StatusForbidden, "ORIGIN_NOT_ALLOWED", "null origin is not allowed for auth requests")
+			}
+
+			if allowWildcard {
+				return next(c)
+			}
+
+			ou, err := url.Parse(origin)
+			if err != nil || ou.Host == "" {
+				return response.Error(c, http.StatusForbidden, "ORIGIN_NOT_ALLOWED", "invalid origin header")
+			}
+
+			// 1. Same-origin host match
+			if strings.EqualFold(ou.Host, c.Request().Host) {
+				return next(c)
+			}
+
+			// 2. AppSettings.AppURL match
+			if appURL := strings.TrimRight(strings.TrimSpace(services.GetCachedAppSettings().AppURL), "/"); appURL != "" {
+				if au, err := url.Parse(appURL); err == nil && au.Host != "" {
+					if strings.EqualFold(ou.Scheme, au.Scheme) && strings.EqualFold(ou.Host, au.Host) {
+						return next(c)
+					}
+				}
+			}
+
+			// 3. Explicit CORS_ORIGINS allowlist match
+			for _, allowed := range allowedOrigins {
+				if strings.EqualFold(origin, allowed) {
+					return next(c)
+				}
+			}
+
+			return response.Error(c, http.StatusForbidden, "ORIGIN_NOT_ALLOWED", "origin is not allowed for auth requests")
 		}
 	}
 }

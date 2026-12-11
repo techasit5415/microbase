@@ -24,21 +24,74 @@ var (
 )
 
 type AuthClaims struct {
-	Scope      string `json:"scope,omitempty"`
-	UserID     string `json:"user_id"`
-	Email      string `json:"email"`
-	Role       string `json:"role"`
-	RecordID   string `json:"record_id,omitempty"`
-	Collection string `json:"collection,omitempty"`
-	TokenKey   string `json:"tk,omitempty"`
+	Scope             string              `json:"scope,omitempty"`
+	UserID            string              `json:"user_id"`
+	Email             string              `json:"email"`
+	Role              string              `json:"role"`
+	RecordID          string              `json:"record_id,omitempty"`
+	Collection        string              `json:"collection,omitempty"`
+	TokenKey          string              `json:"tk,omitempty"`
+	APIKeyID          string              `json:"api_key_id,omitempty"`
+	APIKeyPermissions map[string][]string `json:"-"`
 	jwt.RegisteredClaims
 }
+
+// AllowsCollectionAction checks if an API key service_account claim permits the given action on the collection.
+func (c *AuthClaims) AllowsCollectionAction(collection, action string) bool {
+	if c == nil || c.Role != "service_account" || c.APIKeyPermissions == nil {
+		return false
+	}
+	if strings.HasPrefix(collection, "_") {
+		return false
+	}
+	checkActions := func(actions []string) bool {
+		for _, a := range actions {
+			if a == "*" || a == action {
+				return true
+			}
+		}
+		return false
+	}
+	if actions, ok := c.APIKeyPermissions[collection]; ok && checkActions(actions) {
+		return true
+	}
+	if actions, ok := c.APIKeyPermissions["*"]; ok && checkActions(actions) {
+		return true
+	}
+	return false
+}
+
 type AuthService struct {
 	pool      *pgxpool.Pool
 	jwtSecret []byte
+	apiKeySvc *APIKeyService
 }
 
-func NewAuthService(p *pgxpool.Pool, k string) *AuthService { return &AuthService{p, []byte(k)} }
+func NewAuthService(p *pgxpool.Pool, k string) *AuthService {
+	return &AuthService{pool: p, jwtSecret: []byte(k)}
+}
+
+func (s *AuthService) SetAPIKeyService(k *APIKeyService) {
+	s.apiKeySvc = k
+}
+
+// ResolveToken validates either an app-scoped API key (mbk_...) or a JWT session token.
+func (s *AuthService) ResolveToken(ctx context.Context, tokenStr string) (*AuthClaims, error) {
+	if strings.HasPrefix(tokenStr, APIKeyPrefix) {
+		if s.apiKeySvc == nil {
+			return nil, ErrInvalidToken
+		}
+		return s.apiKeySvc.Authenticate(ctx, tokenStr)
+	}
+	claims, err := s.ParseToken(tokenStr)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.VerifySession(ctx, claims); err != nil {
+		return nil, err
+	}
+	return claims, nil
+}
 func session(v string) string {
 	s := sha256.Sum256([]byte(strings.TrimSpace(v)))
 	return hex.EncodeToString(s[:8])
@@ -72,6 +125,9 @@ func (s *AuthService) GenerateCollectionToken(col, id, email, role string) (stri
 }
 func (s *AuthService) VerifySession(x context.Context, c *AuthClaims) error {
 	if s.pool == nil || c == nil {
+		return nil
+	}
+	if c.Role == "service_account" {
 		return nil
 	}
 	var v string

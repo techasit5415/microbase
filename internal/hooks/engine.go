@@ -19,6 +19,7 @@ import (
 	"github.com/dop251/goja"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
+	"github.com/techasit5415/microbase/internal/models"
 )
 
 const hookTimeout = 5 * time.Second
@@ -663,6 +664,71 @@ func (e *Engine) registerGlobals() {
 			panic(e.vm.NewGoError(err))
 		}
 		return e.vm.ToValue(tag.RowsAffected())
+	})
+	_ = dbObj.Set("atomicAdjust", func(call goja.FunctionCall) goja.Value {
+		if e.pool == nil || len(call.Arguments) < 4 {
+			panic(e.vm.NewTypeError("$db.atomicAdjust requires (collection, id, field, delta, opts?)"))
+		}
+		col := strings.TrimSpace(call.Arguments[0].String())
+		id := call.Arguments[1].Export()
+		field := strings.TrimSpace(call.Arguments[2].String())
+		delta := call.Arguments[3].ToFloat()
+		if !models.IsValidIdentifier(col) || !models.IsValidIdentifier(field) {
+			panic(e.vm.NewTypeError("invalid collection or field identifier"))
+		}
+
+		args := []any{delta, id}
+		newExpr := fmt.Sprintf(`(COALESCE("%s", 0) + $1)`, field)
+		where := []string{`"id"::text = $2::text`}
+		idx := 3
+		if len(call.Arguments) >= 5 && !goja.IsUndefined(call.Arguments[4]) && !goja.IsNull(call.Arguments[4]) {
+			if opts, ok := call.Arguments[4].Export().(map[string]any); ok {
+				if mf, ok := opts["maxField"].(string); ok && mf != "" {
+					if !models.IsValidIdentifier(mf) {
+						panic(e.vm.NewTypeError("invalid maxField identifier"))
+					}
+					where = append(where, fmt.Sprintf(`%s <= "%s"`, newExpr, mf))
+				}
+				if mf, ok := opts["minField"].(string); ok && mf != "" {
+					if !models.IsValidIdentifier(mf) {
+						panic(e.vm.NewTypeError("invalid minField identifier"))
+					}
+					where = append(where, fmt.Sprintf(`%s >= "%s"`, newExpr, mf))
+				}
+				if mv, ok := opts["maxValue"]; ok && mv != nil {
+					where = append(where, fmt.Sprintf(`%s <= $%d`, newExpr, idx))
+					args = append(args, mv)
+					idx++
+				}
+				if mv, ok := opts["minValue"]; ok && mv != nil {
+					where = append(where, fmt.Sprintf(`%s >= $%d`, newExpr, idx))
+					args = append(args, mv)
+					idx++
+				}
+			}
+		}
+
+		sqlStr := fmt.Sprintf(`UPDATE "%s" SET "%s" = %s, "updated_at" = NOW() WHERE %s RETURNING *`, col, field, newExpr, strings.Join(where, " AND "))
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		rows, err := e.pool.Query(ctx, sqlStr, args...)
+		if err != nil {
+			panic(e.vm.NewGoError(err))
+		}
+		defer rows.Close()
+		if !rows.Next() {
+			return goja.Null()
+		}
+		fds := rows.FieldDescriptions()
+		vals, err := rows.Values()
+		if err != nil {
+			panic(e.vm.NewGoError(err))
+		}
+		row := make(map[string]any, len(fds))
+		for i, fd := range fds {
+			row[string(fd.Name)] = vals[i]
+		}
+		return e.vm.ToValue(row)
 	})
 	_ = e.vm.Set("$db", dbObj)
 

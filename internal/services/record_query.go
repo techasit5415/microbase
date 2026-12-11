@@ -29,17 +29,8 @@ func buildWhereClause(
 		idx = nextRuleIdx
 	}
 
-	// Strip Hidden fields from queryable/filterable/sortable schema for non-superusers (CRIT-03).
-	isSuper := claims != nil && claims.Role == "superuser"
-	queryAllowed := allowed
-	if !isSuper {
-		queryAllowed = make(map[string]models.FieldDef, len(allowed))
-		for k, f := range allowed {
-			if !f.Hidden {
-				queryAllowed[k] = f
-			}
-		}
-	}
+	// Strip Hidden fields from queryable/filterable/sortable schema for non-superusers (CRIT-03 / F-05).
+	queryAllowed := visibleQueryFields(allowed, opts.AuthClaims)
 
 	// Exact-match filters (whitelisted against collection schema).
 	for key, val := range opts.Filters {
@@ -135,4 +126,19 @@ func buildOrderBy(sort string, allowed map[string]models.FieldDef) (string, erro
 		return `"id" DESC`, nil
 	}
 	return strings.Join(clauses, ", "), nil
+}
+
+// visibleQueryFields strips Hidden fields from the queryable/sortable field map for non-superusers.
+func visibleQueryFields(allowed map[string]models.FieldDef, authClaims any) map[string]models.FieldDef {
+	claims, _ := authClaims.(*AuthClaims)
+	if claims != nil && claims.Role == "superuser" {
+		return allowed
+	}
+	out := make(map[string]models.FieldDef, len(allowed))
+	for k, f := range allowed {
+		if !f.Hidden {
+			out[k] = f
+		}
+	}
+	return out
 }

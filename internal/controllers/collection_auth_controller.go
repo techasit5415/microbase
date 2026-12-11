@@ -21,10 +21,15 @@ type CollectionAuthController struct {
 	pool        *pgxpool.Pool
 	collections *services.CollectionService
 	auth        *services.AuthService
+	records     *services.RecordService
 }
 
 func NewCollectionAuthController(pool *pgxpool.Pool, colSvc *services.CollectionService, authSvc *services.AuthService) *CollectionAuthController {
 	return &CollectionAuthController{pool: pool, collections: colSvc, auth: authSvc}
+}
+
+func (h *CollectionAuthController) SetRecordService(recSvc *services.RecordService) {
+	h.records = recSvc
 }
 
 func authTableName(col *models.Collection) string {
@@ -101,6 +106,7 @@ func (h *CollectionAuthController) Register(c echo.Context) error {
 		allowed["verified"] = models.FieldDef{Name: "verified", Type: "boolean"}
 	}
 
+	coercedRecord := make(models.Record)
 	for k, v := range raw {
 		if k == "verified" && (claims == nil || claims.Role != "superuser") {
 			continue
@@ -113,10 +119,17 @@ func (h *CollectionAuthController) Register(c echo.Context) error {
 		if coerceErr != nil {
 			return response.Error(c, http.StatusBadRequest, "INVALID_INPUT", coerceErr.Error())
 		}
+		coercedRecord[k] = coerced
 		cols = append(cols, fmt.Sprintf(`"%s"`, k))
 		placeholders = append(placeholders, fmt.Sprintf("$%d", idx))
 		args = append(args, coerced)
 		idx++
+	}
+
+	if h.records != nil {
+		if err := h.records.VerifyFileReferencesNotHijacked(c.Request().Context(), col, coercedRecord, claims); err != nil {
+			return response.Error(c, http.StatusForbidden, "FORBIDDEN", "cannot reference a protected file owned by another record")
+		}
 	}
 
 	query := fmt.Sprintf(`INSERT INTO "%s" (%s) VALUES (%s) RETURNING *`,

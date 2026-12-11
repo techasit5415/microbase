@@ -438,9 +438,13 @@ func (h *OpsController) UploadBackup(c echo.Context) error {
 		return response.Error(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
 	}
 	defer src.Close()
-	data, err := io.ReadAll(io.LimitReader(src, 100<<20))
+	const maxBackupUploadBytes = 100 << 20
+	data, err := io.ReadAll(io.LimitReader(src, maxBackupUploadBytes+1))
 	if err != nil {
 		return response.Error(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+	}
+	if len(data) > maxBackupUploadBytes {
+		return response.Error(c, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "backup file exceeds 100MB upload limit")
 	}
 	if err := os.WriteFile(filepath.Join(h.backupDir, safe), data, 0o600); err != nil {
 		return response.Error(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
@@ -452,12 +456,11 @@ var (
 	createVectorExtRe  = regexp.MustCompile(`(?i)\bCREATE\s+EXTENSION\b[^;]*\b"?vector"?\b`)
 	commentVectorExtRe = regexp.MustCompile(`(?i)\bCOMMENT\s+ON\s+EXTENSION\s+"?vector"?\b`)
 	vectorColumnTypeRe = regexp.MustCompile(`(?i)(?:\b(?:public\.)?vector\s*\(\s*\d+\s*\)|::(?:public\.)?vector\b)`)
-	copyProgramSQLRe   = regexp.MustCompile(`(?i)\bCOPY\b[^;]*\bPROGRAM\b`)
 	pgDumpRestrictRe   = regexp.MustCompile(`^\\(?:un)?restrict\s+[A-Za-z0-9]+$`)
 )
 
 // validateSQLBackupForRestore blocks dangerous psql meta-commands (e.g. \!, \i, \copy, \o, \connect)
-// and SQL COPY ... PROGRAM statements to prevent OS command execution during backup restore.
+// anywhere outside SQL quotes/comments (including after `;` on the same line) and multi-line SQL COPY ... PROGRAM statements.
 func validateSQLBackupForRestore(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
@@ -465,42 +468,255 @@ func validateSQLBackupForRestore(path string) error {
 	}
 	defer f.Close()
 
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	inCopyData := false
-	lineNum := 0
-	for sc.Scan() {
-		lineNum++
-		line := sc.Text()
-		trimmed := strings.TrimSpace(line)
+	rawBytes, err := io.ReadAll(io.LimitReader(f, 256*1024*1024+1))
+	if err != nil {
+		return fmt.Errorf("read backup for validation: %w", err)
+	}
+	if len(rawBytes) > 256*1024*1024 {
+		return fmt.Errorf("backup rejected: file exceeds 256MB validation limit")
+	}
+	src := string(rawBytes)
 
-		if inCopyData {
-			if trimmed == `\.` {
-				inCopyData = false
-			}
-			continue
-		}
-		if trimmed == "" || strings.HasPrefix(trimmed, "--") {
-			continue
-		}
-		if strings.HasPrefix(trimmed, `\`) {
-			// Allow PostgreSQL 17.6+/18+ pg_dump's own anti-injection sandbox guard (\restrict / \unrestrict <alnum_key>),
-			// while rejecting all other psql backslash meta-commands (\!, \i, \o, \g |cmd, \copy, \connect).
-			if pgDumpRestrictRe.MatchString(trimmed) {
-				continue
-			}
-			return fmt.Errorf("backup rejected at line %d: psql meta-commands (%q) are not allowed for security", lineNum, trimmed[:min(24, len(trimmed))])
-		}
-		if copyProgramSQLRe.MatchString(trimmed) {
-			return fmt.Errorf("backup rejected at line %d: SQL COPY ... PROGRAM is not allowed for security", lineNum)
-		}
-		upper := strings.ToUpper(trimmed)
-		if strings.HasPrefix(upper, "COPY ") && strings.Contains(upper, " FROM STDIN") {
-			inCopyData = true
+	const (
+		stateNormal = iota
+		stateSingleQuote
+		stateEscapeQuote
+		stateDoubleQuote
+		stateDollarQuote
+		stateLineComment
+		stateBlockComment
+	)
+
+	state := stateNormal
+	dollarTag := ""
+	blockDepth := 0
+	inCopyData := false
+	lineNum := 1
+	stmtStart := true
+	var stmtTokens []string
+	var curWord strings.Builder
+
+	flushWord := func() {
+		if curWord.Len() > 0 {
+			stmtTokens = append(stmtTokens, strings.ToUpper(curWord.String()))
+			curWord.Reset()
 		}
 	}
-	if err := sc.Err(); err != nil {
-		return fmt.Errorf("scan backup for validation: %w", err)
+
+	checkStmt := func() error {
+		flushWord()
+		if len(stmtTokens) == 0 {
+			return nil
+		}
+		if stmtTokens[0] == "COPY" {
+			for i := 1; i < len(stmtTokens); i++ {
+				if stmtTokens[i] == "PROGRAM" {
+					return fmt.Errorf("backup rejected at line %d: SQL COPY ... PROGRAM is not allowed for security", lineNum)
+				}
+				if i+1 < len(stmtTokens) && stmtTokens[i] == "FROM" && stmtTokens[i+1] == "STDIN" {
+					inCopyData = true
+				}
+			}
+		}
+		stmtTokens = stmtTokens[:0]
+		return nil
+	}
+
+	for i := 0; i < len(src); {
+		if inCopyData {
+			// Consume COPY data lines until a line containing only "\."
+			lineEnd := strings.IndexByte(src[i:], '\n')
+			var line string
+			if lineEnd < 0 {
+				line = src[i:]
+				i = len(src)
+			} else {
+				line = src[i : i+lineEnd]
+				i += lineEnd + 1
+				lineNum++
+			}
+			if strings.TrimSpace(line) == `\.` {
+				inCopyData = false
+				stmtStart = true
+			}
+			continue
+		}
+
+		ch := src[i]
+		if ch == '\n' {
+			lineNum++
+		}
+
+		switch state {
+		case stateLineComment:
+			i++
+			if ch == '\n' {
+				state = stateNormal
+				stmtStart = true
+			}
+		case stateBlockComment:
+			if ch == '/' && i+1 < len(src) && src[i+1] == '*' {
+				blockDepth++
+				i += 2
+			} else if ch == '*' && i+1 < len(src) && src[i+1] == '/' {
+				blockDepth--
+				i += 2
+				if blockDepth == 0 {
+					state = stateNormal
+				}
+			} else {
+				i++
+			}
+		case stateSingleQuote:
+			if ch == '\'' {
+				if i+1 < len(src) && src[i+1] == '\'' {
+					i += 2
+				} else {
+					state = stateNormal
+					i++
+				}
+			} else {
+				i++
+			}
+		case stateEscapeQuote:
+			if ch == '\\' && i+1 < len(src) {
+				i += 2
+			} else if ch == '\'' {
+				if i+1 < len(src) && src[i+1] == '\'' {
+					i += 2
+				} else {
+					state = stateNormal
+					i++
+				}
+			} else {
+				i++
+			}
+		case stateDoubleQuote:
+			if ch == '"' {
+				if i+1 < len(src) && src[i+1] == '"' {
+					i += 2
+				} else {
+					state = stateNormal
+					i++
+				}
+			} else {
+				i++
+			}
+		case stateDollarQuote:
+			if strings.HasPrefix(src[i:], dollarTag) {
+				i += len(dollarTag)
+				state = stateNormal
+			} else {
+				i++
+			}
+		case stateNormal:
+			// Backslash outside quotes/comments -> psql meta-command!
+			if ch == '\\' {
+				flushWord()
+				lineEnd := strings.IndexByte(src[i:], '\n')
+				var restOfLine string
+				if lineEnd < 0 {
+					restOfLine = strings.TrimSpace(src[i:])
+				} else {
+					restOfLine = strings.TrimSpace(src[i : i+lineEnd])
+				}
+				// Allow pg_dump's own \restrict / \unrestrict <alnum> ONLY when it is the sole command on the line.
+				if stmtStart && len(stmtTokens) == 0 && pgDumpRestrictRe.MatchString(restOfLine) {
+					if lineEnd < 0 {
+						i = len(src)
+					} else {
+						i += lineEnd + 1
+						lineNum++
+					}
+					stmtStart = true
+					continue
+				}
+				preview := restOfLine
+				if len(preview) > 24 {
+					preview = preview[:24]
+				}
+				return fmt.Errorf("backup rejected at line %d: psql meta-commands (%q) are not allowed for security", lineNum, preview)
+			}
+
+			if ch == '-' && i+1 < len(src) && src[i+1] == '-' {
+				flushWord()
+				state = stateLineComment
+				i += 2
+				continue
+			}
+			if ch == '/' && i+1 < len(src) && src[i+1] == '*' {
+				flushWord()
+				state = stateBlockComment
+				blockDepth = 1
+				i += 2
+				continue
+			}
+			if (ch == 'E' || ch == 'e') && i+1 < len(src) && src[i+1] == '\'' {
+				flushWord()
+				state = stateEscapeQuote
+				stmtStart = false
+				i += 2
+				continue
+			}
+			if ch == '\'' {
+				flushWord()
+				state = stateSingleQuote
+				stmtStart = false
+				i++
+				continue
+			}
+			if ch == '"' {
+				flushWord()
+				state = stateDoubleQuote
+				stmtStart = false
+				i++
+				continue
+			}
+			if ch == '$' {
+				// Match $tag$ dollar-quote opener
+				if endIdx := strings.IndexByte(src[i+1:], '$'); endIdx >= 0 && endIdx <= 64 {
+					tagBody := src[i+1 : i+1+endIdx]
+					validTag := true
+					for j := 0; j < len(tagBody); j++ {
+						c := tagBody[j]
+						if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') {
+							validTag = false
+							break
+						}
+					}
+					if validTag {
+						flushWord()
+						dollarTag = src[i : i+endIdx+2]
+						state = stateDollarQuote
+						stmtStart = false
+						i += len(dollarTag)
+						continue
+					}
+				}
+			}
+			if ch == ';' {
+				if err := checkStmt(); err != nil {
+					return err
+				}
+				stmtStart = true
+				i++
+				continue
+			}
+			if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' {
+				curWord.WriteByte(ch)
+				stmtStart = false
+			} else {
+				flushWord()
+				if ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' {
+					stmtStart = false
+				}
+			}
+			i++
+		}
+	}
+
+	if err := checkStmt(); err != nil {
+		return err
 	}
 	return nil
 }

@@ -201,6 +201,7 @@ func ParseCreateFilterToSQL(expr string, claims *AuthClaims, body map[string]any
 	p := &filterParser{
 		toks:       toks,
 		allowed:    nil,
+		isAPIRule:  true,
 		createMode: true,
 		claims:     claims,
 		body:       body,

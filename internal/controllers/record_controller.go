@@ -143,6 +143,20 @@ func (h *RecordController) Update(c echo.Context) error {
 	return response.OK(c, projectFields(h.maskHidden(c, rec), c.QueryParam("fields")))
 }
 
+// Atomic handles POST /api/collections/:name/records/:id/atomic.
+func (h *RecordController) Atomic(c echo.Context) error {
+	id := c.Param("id")
+	var req services.AtomicAdjustRequest
+	if err := c.Bind(&req); err != nil {
+		return response.Error(c, http.StatusBadRequest, "INVALID_JSON", "invalid request body")
+	}
+	rec, err := h.service.AtomicAdjust(c.Request().Context(), c.Param("name"), id, req, middlewares.GetAuthClaims(c))
+	if err != nil {
+		return handleRecordError(c, err)
+	}
+	return response.OK(c, projectFields(h.maskHidden(c, rec), c.QueryParam("fields")))
+}
+
 // Delete handles DELETE /api/collections/:name/records/:id.
 func (h *RecordController) Delete(c echo.Context) error {
 	id := c.Param("id")
@@ -181,6 +195,8 @@ func handleRecordError(c echo.Context, err error) error {
 		return response.Error(c, http.StatusNotFound, "RECORD_NOT_FOUND", "record not found")
 	case errors.Is(err, services.ErrForbidden):
 		return response.Error(c, http.StatusForbidden, "FORBIDDEN", "access denied by collection api rules")
+	case errors.Is(err, services.ErrAtomicConditionFailed):
+		return response.Error(c, http.StatusConflict, "ATOMIC_CONDITION_FAILED", "atomic condition not met")
 	case errors.Is(err, services.ErrInvalidInput):
 		return response.Error(c, http.StatusBadRequest, "INVALID_INPUT", err.Error())
 	default:

@@ -282,6 +282,9 @@ func (s *CollectionService) Update(ctx context.Context, name string, newFields [
 		cleanedFields = []models.FieldDef{}
 		newIndexes = []models.IndexDef{}
 	} else {
+		if newFields == nil {
+			newFields = existing.Fields
+		}
 		tableName := physicalTableName(existing.Name)
 		targetIDTypes := s.loadTargetIDTypes(ctx)
 		alterStmts, cleanedFields, err = buildAlterTableStatementsWithTargets(tableName, existing.Fields, newFields, targetIDTypes)

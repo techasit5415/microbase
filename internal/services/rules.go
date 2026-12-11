@@ -37,6 +37,12 @@ func CompileAPIRule(col *models.Collection, action string, claims *AuthClaims, b
 	if claims != nil && claims.Role == "superuser" {
 		return "", nil, startArgIdx, nil
 	}
+	if claims != nil && claims.Role == "service_account" {
+		if col != nil && claims.AllowsCollectionAction(col.Name, action) {
+			return "", nil, startArgIdx, nil
+		}
+		return "", nil, startArgIdx, ErrForbidden
+	}
 	if col == nil || col.APIRules == nil {
 		return "", nil, startArgIdx, ErrForbidden
 	}
@@ -85,6 +91,12 @@ func EvalCreateRule(col *models.Collection, claims *AuthClaims, data map[string]
 	if claims != nil && claims.Role == "superuser" {
 		return nil
 	}
+	if claims != nil && claims.Role == "service_account" {
+		if col != nil && claims.AllowsCollectionAction(col.Name, "create") {
+			return nil
+		}
+		return ErrForbidden
+	}
 	if col == nil || col.APIRules == nil {
 		return ErrForbidden
 	}
@@ -130,6 +142,12 @@ func CheckAPIRule(col *models.Collection, action string, claims *AuthClaims) err
 func EvalCreateRuleWithDB(ctx context.Context, pool *pgxpool.Pool, col *models.Collection, claims *AuthClaims, data map[string]any) error {
 	if claims != nil && claims.Role == "superuser" {
 		return nil
+	}
+	if claims != nil && claims.Role == "service_account" {
+		if col != nil && claims.AllowsCollectionAction(col.Name, "create") {
+			return nil
+		}
+		return ErrForbidden
 	}
 	if col == nil || col.APIRules == nil {
 		return ErrForbidden

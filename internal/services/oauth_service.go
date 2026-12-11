@@ -182,6 +182,14 @@ func (s *OAuthService) UpdateProvider(ctx context.Context, name string, req Upda
 	mapJSON, _ := json.Marshal(req.FieldMapping)
 	allowedJSON, _ := json.Marshal(req.AllowedClaims)
 
+	newAuthURL := strings.TrimSpace(req.AuthURL)
+	newTokenURL := strings.TrimSpace(req.TokenURL)
+	newProfileAPIURL := strings.TrimSpace(req.ProfileAPIURL)
+	var oldAuthURL, oldTokenURL, oldProfileAPIURL string
+	_ = s.pool.QueryRow(ctx, `SELECT auth_url, token_url, profile_api_url FROM _oauth_providers WHERE name = $1`, name).Scan(&oldAuthURL, &oldTokenURL, &oldProfileAPIURL)
+	clearSecret := strings.TrimSpace(req.ClientSecret) == "" && (oldAuthURL != newAuthURL || oldTokenURL != newTokenURL)
+	clearAPIKey := strings.TrimSpace(req.ProfileAPIKey) == "" && oldProfileAPIURL != newProfileAPIURL
+
 	encClientSecret, err := EncryptSecret(strings.TrimSpace(req.ClientSecret))
 	if err != nil {
 		return nil, fmt.Errorf("encrypt oauth client_secret: %w", err)
@@ -196,13 +204,13 @@ func (s *OAuthService) UpdateProvider(ctx context.Context, name string, req Upda
 		SET display_name = CASE WHEN $12 <> '' THEN $12 ELSE display_name END,
 			enabled = $2,
 			client_id = $3,
-			client_secret = CASE WHEN $4 <> '' THEN $4 ELSE client_secret END,
+			client_secret = CASE WHEN $15 THEN '' WHEN $4 <> '' THEN $4 ELSE client_secret END,
 			issuer_url = $5,
 			auth_url = $6,
 			token_url = $7,
 			userinfo_url = $8,
 			profile_api_url = $13,
-			profile_api_key = CASE WHEN $14 <> '' THEN $14 ELSE profile_api_key END,
+			profile_api_key = CASE WHEN $16 THEN '' WHEN $14 <> '' THEN $14 ELSE profile_api_key END,
 			scopes = CASE WHEN $9 <> '' THEN $9 ELSE scopes END,
 			field_mapping = $10,
 			allowed_claims = $11,
@@ -210,9 +218,9 @@ func (s *OAuthService) UpdateProvider(ctx context.Context, name string, req Upda
 		WHERE name = $1
 		RETURNING name, display_name, enabled, client_id, client_secret, issuer_url, auth_url, token_url, userinfo_url, profile_api_url, profile_api_key, scopes, field_mapping, allowed_claims`,
 		name, req.Enabled, strings.TrimSpace(req.ClientID), encClientSecret,
-		strings.TrimSpace(req.IssuerURL), strings.TrimSpace(req.AuthURL), strings.TrimSpace(req.TokenURL),
+		strings.TrimSpace(req.IssuerURL), newAuthURL, newTokenURL,
 		strings.TrimSpace(req.UserInfoURL), strings.TrimSpace(req.Scopes), mapJSON, allowedJSON,
-		strings.TrimSpace(req.DisplayName), strings.TrimSpace(req.ProfileAPIURL), encAPIKey,
+		strings.TrimSpace(req.DisplayName), newProfileAPIURL, encAPIKey, clearSecret, clearAPIKey,
 	).Scan(&p.Name, &p.DisplayName, &p.Enabled, &p.ClientID, &secret, &p.IssuerURL, &p.AuthURL, &p.TokenURL, &p.UserInfoURL, &p.ProfileAPIURL, &apiKey, &p.Scopes, &rawMap, &rawAllowed)
 	_ = json.Unmarshal(rawMap, &p.FieldMapping)
 	_ = json.Unmarshal(rawAllowed, &p.AllowedClaims)

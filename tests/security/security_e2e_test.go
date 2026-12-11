@@ -504,3 +504,352 @@ func TestMB11_MB13_RegisterConstraintsAndRealtimeSessionRevocation(t *testing.T)
 		t.Fatal("expected SSE stream to terminate promptly upon session revocation")
 	}
 }
+
+func TestSecurity_AppScopedAPIKeys(t *testing.T) {
+	e, _, adminTok := setupTestServer(t)
+
+	_, _ = doJSON(t, e, http.MethodPost, "/api/collections", `{
+		"name": "print_jobs",
+		"fields": [{"name": "title", "type": "text"}],
+		"api_rules": {"list": "admin", "view": "admin", "create": "admin", "update": "admin", "delete": "admin"}
+	}`, adminTok)
+	_, _ = doJSON(t, e, http.MethodPost, "/api/collections", `{
+		"name": "bookings",
+		"fields": [{"name": "room", "type": "text"}],
+		"api_rules": {"list": "admin", "view": "admin", "create": "admin", "update": "admin", "delete": "admin"}
+	}`, adminTok)
+
+	// Create API key scoped only to print_jobs: list, view, create
+	createRec, createData := doJSON(t, e, http.MethodPost, "/api/api-keys", `{
+		"name": "printer-service",
+		"permissions": {"print_jobs": ["list", "view", "create"]}
+	}`, adminTok)
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 creating api key, got %d: %s", createRec.Code, createRec.Body.String())
+	}
+	secret := createData["secret"].(string)
+	keyID := createData["key"].(map[string]any)["id"].(string)
+
+	doWithAPIKey := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-API-Key", secret)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Allowed: create & list print_jobs
+	cRec := doWithAPIKey(http.MethodPost, "/api/collections/print_jobs/records", `{"title":"doc1"}`)
+	if cRec.Code != http.StatusCreated {
+		t.Fatalf("expected scoped API key to create print_jobs (201), got %d: %s", cRec.Code, cRec.Body.String())
+	}
+	var createdJob map[string]any
+	_ = json.Unmarshal(cRec.Body.Bytes(), &createdJob)
+	jobID := fmt.Sprint(createdJob["id"])
+
+	lRec := doWithAPIKey(http.MethodGet, "/api/collections/print_jobs/records", "")
+	if lRec.Code != http.StatusOK {
+		t.Fatalf("expected scoped API key to list print_jobs (200), got %d: %s", lRec.Code, lRec.Body.String())
+	}
+
+	// Denied: delete print_jobs (action not granted)
+	dRec := doWithAPIKey(http.MethodDelete, "/api/collections/print_jobs/records/"+jobID, "")
+	if dRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when API key lacks delete permission, got %d: %s", dRec.Code, dRec.Body.String())
+	}
+
+	// Denied: cross-app collection bookings
+	bRec := doWithAPIKey(http.MethodGet, "/api/collections/bookings/records", "")
+	if bRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on cross-app collection bookings, got %d: %s", bRec.Code, bRec.Body.String())
+	}
+
+	// Denied: superuser endpoints (rejected with 401 or 403)
+	sRec := doWithAPIKey(http.MethodGet, "/api/collections", "")
+	if sRec.Code != http.StatusUnauthorized && sRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 401 or 403 on superuser /api/collections with API key, got %d: %s", sRec.Code, sRec.Body.String())
+	}
+
+	// Disable API key -> immediate 401
+	uRec, _ := doJSON(t, e, http.MethodPatch, "/api/api-keys/"+keyID, `{"enabled":false}`, adminTok)
+	if uRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 disabling api key, got %d: %s", uRec.Code, uRec.Body.String())
+	}
+	revokedRec := doWithAPIKey(http.MethodGet, "/api/collections/print_jobs/records", "")
+	if revokedRec.Code != http.StatusOK {
+		// Note: OptionalAuth ignores invalid token and falls back to anonymous, which hits admin rule -> 403
+		if revokedRec.Code != http.StatusForbidden && revokedRec.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401/403 after disabling api key, got %d", revokedRec.Code)
+		}
+	} else {
+		t.Fatalf("expected disabled API key to be rejected, got 200")
+	}
+}
+
+func TestSecurity_AtomicQuotaConcurrency(t *testing.T) {
+	e, _, adminTok := setupTestServer(t)
+
+	_, _ = doJSON(t, e, http.MethodPost, "/api/collections", `{
+		"name": "quotas",
+		"fields": [
+			{"name": "used", "type": "number"},
+			{"name": "max_quota", "type": "number"}
+		],
+		"api_rules": {"list": "admin", "view": "admin", "create": "admin", "update": "admin", "delete": "admin"}
+	}`, adminTok)
+
+	cRec, cData := doJSON(t, e, http.MethodPost, "/api/collections/quotas/records", `{"used":0,"max_quota":5}`, adminTok)
+	if cRec.Code != http.StatusCreated {
+		t.Fatalf("failed creating quota record: %d %s", cRec.Code, cRec.Body.String())
+	}
+	id := fmt.Sprint(cData["id"])
+
+	const workers = 10
+	var wg sync.WaitGroup
+	results := make(chan int, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rec, _ := doJSON(t, e, http.MethodPost, "/api/collections/quotas/records/"+id+"/atomic",
+				`{"field":"used","delta":1,"max_field":"max_quota"}`, adminTok)
+			results <- rec.Code
+		}()
+	}
+	wg.Wait()
+	close(results)
+
+	okCount, conflictCount := 0, 0
+	for code := range results {
+		switch code {
+		case http.StatusOK:
+			okCount++
+		case http.StatusConflict:
+			conflictCount++
+		default:
+			t.Fatalf("unexpected status code from atomic endpoint: %d", code)
+		}
+	}
+	if okCount != 5 || conflictCount != 5 {
+		t.Fatalf("expected 5 successes and 5 conflicts, got ok=%d conflict=%d", okCount, conflictCount)
+	}
+
+	gRec, gData := doJSON(t, e, http.MethodGet, "/api/collections/quotas/records/"+id, "", adminTok)
+	if gRec.Code != http.StatusOK {
+		t.Fatalf("failed reading quota record: %d", gRec.Code)
+	}
+	if used, _ := gData["used"].(float64); used != 5 {
+		t.Fatalf("expected final used=5 without TOCTOU overshoot, got %v", gData["used"])
+	}
+}
+
+func TestSecurity_AuthOriginCheck(t *testing.T) {
+	e, _, _ := setupTestServer(t)
+
+	// Cross-origin Origin header on JSON login POST must be blocked (403)
+	req := httptest.NewRequest(http.MethodPost, "/api/superusers/login", strings.NewReader(`{"email":"admin@sec.local","password":"wrong"}`))
+	req.Host = "localhost:5415"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "https://evil.example")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-origin login POST, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Cross-origin Referer without Origin must be blocked (403)
+	req2 := httptest.NewRequest(http.MethodPost, "/api/collections/users/auth-with-password", strings.NewReader(`{"identity":"a@b.c","password":"x"}`))
+	req2.Host = "localhost:5415"
+	req2.Header.Set("Content-Type", "application/json")
+	req2.Header.Set("Referer", "https://evil.example/phish")
+	rec2 := httptest.NewRecorder()
+	e.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-origin Referer on auth POST, got %d: %s", rec2.Code, rec2.Body.String())
+	}
+
+	// Sec-Fetch-Site: cross-site without Origin must be blocked (403)
+	req3 := httptest.NewRequest(http.MethodPost, "/api/superusers/login", strings.NewReader(`{"email":"admin@sec.local","password":"wrong"}`))
+	req3.Host = "localhost:5415"
+	req3.Header.Set("Content-Type", "application/json")
+	req3.Header.Set("Sec-Fetch-Site", "cross-site")
+	rec3 := httptest.NewRecorder()
+	e.ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for Sec-Fetch-Site: cross-site on login POST, got %d: %s", rec3.Code, rec3.Body.String())
+	}
+
+	// Same-origin Origin header must be allowed through to auth handler (401 invalid password, not 403 origin error)
+	req4 := httptest.NewRequest(http.MethodPost, "/api/superusers/login", strings.NewReader(`{"email":"admin@sec.local","password":"wrong"}`))
+	req4.Host = "localhost:5415"
+	req4.Header.Set("Content-Type", "application/json")
+	req4.Header.Set("Origin", "http://localhost:5415")
+	rec4 := httptest.NewRecorder()
+	e.ServeHTTP(rec4, req4)
+	if rec4.Code == http.StatusForbidden {
+		t.Fatalf("expected same-origin login POST to pass origin check, got 403: %s", rec4.Body.String())
+	}
+}
+
+func TestSecurity_DefaultSecurityHeaders(t *testing.T) {
+	e, _, _ := setupTestServer(t)
+
+	for _, path := range []string{"/api/superusers/status", "/_/"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+
+		if got := rec.Header().Get("X-Frame-Options"); got != "DENY" {
+			t.Fatalf("%s: expected X-Frame-Options=DENY, got %q", path, got)
+		}
+		if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Fatalf("%s: expected X-Content-Type-Options=nosniff, got %q", path, got)
+		}
+		if got := rec.Header().Get("Content-Security-Policy"); !strings.Contains(got, "frame-ancestors 'none'") {
+			t.Fatalf("%s: expected CSP with frame-ancestors 'none', got %q", path, got)
+		}
+	}
+}
+
+func TestAudit_F01_F04_RegisterHijackAndThumbnailBOLA(t *testing.T) {
+	e, _, adminTok := setupTestServer(t)
+
+	_, _ = doJSON(t, e, http.MethodPost, "/api/collections", `{
+		"name": "members",
+		"type": "auth",
+		"fields": [{"name": "avatar", "type": "file"}],
+		"api_rules": {"create": "public", "view": "id = @request.auth.id", "list": "id = @request.auth.id"}
+	}`, adminTok)
+
+	_, _ = doJSON(t, e, http.MethodPost, "/api/collections", `{
+		"name": "private_docs",
+		"fields": [{"name": "owner", "type": "text"}, {"name": "doc", "type": "file"}],
+		"api_rules": {"create": "auth", "view": "owner = @request.auth.id", "list": "owner = @request.auth.id"}
+	}`, adminTok)
+
+	// Alice registers
+	aliceRec, aliceData := doJSON(t, e, http.MethodPost, "/api/collections/members/register",
+		`{"email":"alice@audit.local","password":"Password123!"}`, "")
+	if aliceRec.Code != http.StatusCreated {
+		t.Fatalf("alice register failed: %d %s", aliceRec.Code, aliceRec.Body.String())
+	}
+	aliceTok := aliceData["token"].(string)
+	aliceID := fmt.Sprint(aliceData["record"].(map[string]any)["id"])
+
+	// Alice uploads a 1x1 PNG file
+	png1x1 := []byte{
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+		0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+		0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+		0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+		0x42, 0x60, 0x82,
+	}
+	var bodyBuf bytes.Buffer
+	mw := multipart.NewWriter(&bodyBuf)
+	fw, _ := mw.CreateFormFile("file", "secret.png")
+	_, _ = fw.Write(png1x1)
+	_ = mw.Close()
+	upReq := httptest.NewRequest(http.MethodPost, "/api/files", &bodyBuf)
+	upReq.Header.Set("Content-Type", mw.FormDataContentType())
+	upReq.Header.Set("Authorization", "Bearer "+aliceTok)
+	upRec := httptest.NewRecorder()
+	e.ServeHTTP(upRec, upReq)
+	if upRec.Code != http.StatusCreated {
+		t.Fatalf("upload failed: %d %s", upRec.Code, upRec.Body.String())
+	}
+	var upData map[string]any
+	_ = json.Unmarshal(upRec.Body.Bytes(), &upData)
+	fname := fmt.Sprint(upData["filename"])
+
+	// Alice attaches file to her private_docs record
+	_, _ = doJSON(t, e, http.MethodPost, "/api/collections/private_docs/records",
+		fmt.Sprintf(`{"owner":%q,"doc":%q}`, aliceID, fname), aliceTok)
+
+	// Alice generates thumbnail (F-04 setup)
+	thReq := httptest.NewRequest(http.MethodGet, "/api/files/"+fname+"?thumb=50x50", nil)
+	thReq.Header.Set("Authorization", "Bearer "+aliceTok)
+	thRec := httptest.NewRecorder()
+	e.ServeHTTP(thRec, thReq)
+	if thRec.Code != http.StatusOK {
+		t.Fatalf("alice thumb fetch failed: %d %s", thRec.Code, thRec.Body.String())
+	}
+
+	// F-01: Bob attempts to register with Alice's protected filename in avatar -> must be 403
+	bobBadRec, _ := doJSON(t, e, http.MethodPost, "/api/collections/members/register",
+		fmt.Sprintf(`{"email":"bob@audit.local","password":"Password123!","avatar":%q}`, fname), "")
+	if bobBadRec.Code != http.StatusForbidden {
+		t.Fatalf("F-01 regression: expected 403 when registering with foreign file, got %d: %s", bobBadRec.Code, bobBadRec.Body.String())
+	}
+
+	// Bob registers legitimately without the stolen file
+	bobRec, bobData := doJSON(t, e, http.MethodPost, "/api/collections/members/register",
+		`{"email":"bob@audit.local","password":"Password123!"}`, "")
+	if bobRec.Code != http.StatusCreated {
+		t.Fatalf("bob register failed: %d %s", bobRec.Code, bobRec.Body.String())
+	}
+	bobTok := bobData["token"].(string)
+
+	// F-04: Bob requests cached thumbnail directly -> must be 403
+	bobThReq := httptest.NewRequest(http.MethodGet, "/api/files/thumb_50x50_"+fname, nil)
+	bobThReq.Header.Set("Authorization", "Bearer "+bobTok)
+	bobThRec := httptest.NewRecorder()
+	e.ServeHTTP(bobThRec, bobThReq)
+	if bobThRec.Code != http.StatusForbidden {
+		t.Fatalf("F-04 regression: expected 403 on protected thumbnail, got %d", bobThRec.Code)
+	}
+}
+
+func TestAudit_F03_F05_F06_RulesHiddenSortAndAuthRecordsCreate(t *testing.T) {
+	e, _, adminTok := setupTestServer(t)
+
+	_, _ = doJSON(t, e, http.MethodPost, "/api/collections", `{
+		"name": "members",
+		"type": "auth",
+		"fields": [{"name": "tier", "type": "text"}],
+		"api_rules": {"create": "public", "view": "id = @request.auth.id", "list": "id = @request.auth.id"}
+	}`, adminTok)
+
+	// F-06: Two consecutive creates via /records on auth collection must both succeed (unique token_key)
+	r1, _ := doJSON(t, e, http.MethodPost, "/api/collections/members/records", `{"email":"m1@audit.local","tier":"free"}`, adminTok)
+	if r1.Code != http.StatusCreated {
+		t.Fatalf("F-06 first auth /records create failed: %d %s", r1.Code, r1.Body.String())
+	}
+	r2, _ := doJSON(t, e, http.MethodPost, "/api/collections/members/records", `{"email":"m2@audit.local","tier":"pro"}`, adminTok)
+	if r2.Code != http.StatusCreated {
+		t.Fatalf("F-06 second auth /records create failed: %d %s", r2.Code, r2.Body.String())
+	}
+
+	// Register free and pro users to get tokens
+	_, freeData := doJSON(t, e, http.MethodPost, "/api/collections/members/register",
+		`{"email":"free@audit.local","password":"Password123!","tier":"free"}`, "")
+	_, proData := doJSON(t, e, http.MethodPost, "/api/collections/members/register",
+		`{"email":"pro@audit.local","password":"Password123!","tier":"pro"}`, "")
+	freeTok := freeData["token"].(string)
+	proTok := proData["token"].(string)
+
+	// F-03: Create rule referencing custom @request.auth.tier
+	_, _ = doJSON(t, e, http.MethodPost, "/api/collections", `{
+		"name": "lessons",
+		"fields": [
+			{"name": "title", "type": "text"},
+			{"name": "secret", "type": "text", "hidden": true}
+		],
+		"api_rules": {"create": "@request.auth.tier = 'pro'", "list": "auth", "view": "auth"}
+	}`, adminTok)
+
+	freeCreate, _ := doJSON(t, e, http.MethodPost, "/api/collections/lessons/records", `{"title":"x","secret":"s1"}`, freeTok)
+	if freeCreate.Code != http.StatusForbidden {
+		t.Fatalf("F-03 expected 403 for free tier user, got %d: %s", freeCreate.Code, freeCreate.Body.String())
+	}
+	proCreate, _ := doJSON(t, e, http.MethodPost, "/api/collections/lessons/records", `{"title":"x","secret":"s1"}`, proTok)
+	if proCreate.Code != http.StatusCreated {
+		t.Fatalf("F-03 regression: expected 201 for pro tier user, got %d: %s", proCreate.Code, proCreate.Body.String())
+	}
+
+	// F-05: Sorting by hidden field must be rejected for non-superusers (400)
+	sortRec, _ := doJSON(t, e, http.MethodGet, "/api/collections/lessons/records?sort=-secret", "", freeTok)
+	if sortRec.Code != http.StatusBadRequest {
+		t.Fatalf("F-05 regression: expected 400 sorting by hidden field, got %d: %s", sortRec.Code, sortRec.Body.String())
+	}
+}

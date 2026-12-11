@@ -12,6 +12,7 @@ import (
 	"github.com/techasit5415/microbase/internal/hooks"
 	"github.com/techasit5415/microbase/internal/models"
 	"github.com/techasit5415/microbase/internal/realtime"
+	"golang.org/x/crypto/bcrypt"
 )
 
 var (
@@ -57,7 +58,7 @@ func (s *RecordService) List(ctx context.Context, colName string, opts models.Li
 		}
 	}
 
-	orderSQL, err := buildOrderBy(opts.Sort, allowed)
+	orderSQL, err := buildOrderBy(opts.Sort, visibleQueryFields(allowed, opts.AuthClaims))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidInput, err)
 	}
@@ -171,9 +172,28 @@ func (s *RecordService) Create(ctx context.Context, colName string, data models.
 		return nil, err
 	}
 	allowed := allowedFieldMap(col)
-	if col.Type == "auth" && (claims == nil || claims.Role != "superuser") {
-		if _, ok := data["verified"]; ok {
-			return nil, ErrForbidden
+	if col.Type == "auth" {
+		if claims == nil || claims.Role != "superuser" {
+			if _, ok := data["verified"]; ok {
+				return nil, ErrForbidden
+			}
+		}
+		// Never accept client-supplied token_key or password_hash directly.
+		delete(data, "token_key")
+		delete(data, "password_hash")
+		allowed["token_key"] = models.FieldDef{Name: "token_key", Type: "text"}
+		data["token_key"] = GenerateFromPattern("[a-zA-Z0-9]{32}")
+		if rawPw, ok := data["password"]; ok {
+			pw := fmt.Sprint(rawPw)
+			if strings.TrimSpace(pw) != "" {
+				hash, hashErr := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.DefaultCost)
+				if hashErr != nil {
+					return nil, fmt.Errorf("hash password: %w", hashErr)
+				}
+				allowed["password_hash"] = models.FieldDef{Name: "password_hash", Type: "text"}
+				data["password_hash"] = string(hash)
+			}
+			delete(data, "password")
 		}
 	}
 
@@ -437,6 +457,148 @@ func (s *RecordService) Update(ctx context.Context, colName string, rawID string
 	return items[0], nil
 }
 
+// ErrAtomicConditionFailed is returned when an atomic numeric adjustment fails a boundary or condition check.
+var ErrAtomicConditionFailed = errors.New("atomic condition failed")
+
+// AtomicAdjustRequest describes an atomic numeric increment/decrement with optional bounds.
+type AtomicAdjustRequest struct {
+	Field    string   `json:"field"`
+	Delta    float64  `json:"delta"`
+	MaxField string   `json:"max_field,omitempty"`
+	MaxValue *float64 `json:"max_value,omitempty"`
+	MinField string   `json:"min_field,omitempty"`
+	MinValue *float64 `json:"min_value,omitempty"`
+}
+
+// AtomicAdjust atomically increments or decrements a numeric field in a single SQL UPDATE
+// while enforcing collection "update" API rules and optional min/max bounds to prevent TOCTOU races.
+func (s *RecordService) AtomicAdjust(ctx context.Context, colName string, rawID string, req AtomicAdjustRequest, claims *AuthClaims) (models.Record, error) {
+	col, err := s.collections.GetByName(ctx, colName)
+	if err != nil {
+		return nil, err
+	}
+
+	idVal, idErr := parseRecordID(col, rawID)
+	if idErr != nil {
+		return nil, idErr
+	}
+
+	req.Field = strings.TrimSpace(req.Field)
+	if req.Field == "" {
+		return nil, fmt.Errorf("%w: field is required", ErrInvalidInput)
+	}
+
+	var targetField *models.FieldDef
+	numericFields := make(map[string]models.FieldDef)
+	for i := range col.Fields {
+		f := col.Fields[i]
+		if f.Type == "number" {
+			numericFields[f.Name] = f
+			if f.Name == req.Field {
+				targetField = &col.Fields[i]
+			}
+		}
+	}
+	if targetField == nil {
+		return nil, fmt.Errorf("%w: field %q is not a numeric field in collection %q", ErrInvalidInput, req.Field, col.Name)
+	}
+	if targetField.OnlyInt && req.Delta != float64(int64(req.Delta)) {
+		return nil, fmt.Errorf("%w: field %q only accepts integer deltas", ErrInvalidInput, req.Field)
+	}
+
+	req.MaxField = strings.TrimSpace(req.MaxField)
+	if req.MaxField != "" {
+		if _, ok := numericFields[req.MaxField]; !ok {
+			return nil, fmt.Errorf("%w: max_field %q is not a numeric field", ErrInvalidInput, req.MaxField)
+		}
+	}
+	req.MinField = strings.TrimSpace(req.MinField)
+	if req.MinField != "" {
+		if _, ok := numericFields[req.MinField]; !ok {
+			return nil, fmt.Errorf("%w: min_field %q is not a numeric field", ErrInvalidInput, req.MinField)
+		}
+	}
+
+	ruleSQL, ruleArgs, nextIdx, ruleErr := CompileAPIRule(col, "update", claims, nil, 3)
+	if ruleErr != nil {
+		return nil, ruleErr
+	}
+
+	var deltaArg any = req.Delta
+	if targetField.OnlyInt {
+		deltaArg = int64(req.Delta)
+	}
+
+	args := []any{deltaArg, idVal}
+	whereClauses := []string{`"id" = $2`}
+	if ruleSQL != "" {
+		whereClauses = append(whereClauses, "("+ruleSQL+")")
+		args = append(args, ruleArgs...)
+	}
+
+	newExpr := fmt.Sprintf(`(COALESCE("%s", 0) + $1)`, targetField.Name)
+	if req.MaxField != "" {
+		whereClauses = append(whereClauses, fmt.Sprintf(`%s <= "%s"`, newExpr, req.MaxField))
+	}
+	if req.MinField != "" {
+		whereClauses = append(whereClauses, fmt.Sprintf(`%s >= "%s"`, newExpr, req.MinField))
+	}
+
+	effectiveMax := req.MaxValue
+	if targetField.Max != nil && (effectiveMax == nil || *targetField.Max < *effectiveMax) {
+		effectiveMax = targetField.Max
+	}
+	if effectiveMax != nil {
+		whereClauses = append(whereClauses, fmt.Sprintf(`%s <= $%d`, newExpr, nextIdx))
+		args = append(args, *effectiveMax)
+		nextIdx++
+	}
+
+	effectiveMin := req.MinValue
+	if targetField.Min != nil && (effectiveMin == nil || *targetField.Min > *effectiveMin) {
+		effectiveMin = targetField.Min
+	}
+	if effectiveMin != nil {
+		whereClauses = append(whereClauses, fmt.Sprintf(`%s >= $%d`, newExpr, nextIdx))
+		args = append(args, *effectiveMin)
+		nextIdx++
+	}
+
+	updateSQL := fmt.Sprintf(
+		`UPDATE "%s" SET "%s" = %s, "updated_at" = NOW() WHERE %s RETURNING *`,
+		col.Name, targetField.Name, newExpr, strings.Join(whereClauses, " AND "),
+	)
+
+	rows, err := s.pool.Query(ctx, updateSQL, args...)
+	if err != nil {
+		return nil, fmt.Errorf("atomic adjust record: %w", err)
+	}
+	defer rows.Close()
+
+	items, err := scanRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		if !s.recordExists(ctx, col.Name, idVal) {
+			return nil, ErrRecordNotFound
+		}
+		if ruleSQL != "" {
+			rSQL, rArgs, _, _ := CompileAPIRule(col, "update", claims, nil, 2)
+			var allowed bool
+			checkArgs := append([]any{idVal}, rArgs...)
+			err := s.pool.QueryRow(ctx, fmt.Sprintf(`SELECT EXISTS(SELECT 1 FROM "%s" WHERE "id" = $1 AND (%s))`, col.Name, rSQL), checkArgs...).Scan(&allowed)
+			if err != nil || !allowed {
+				return nil, ErrForbidden
+			}
+		}
+		return nil, ErrAtomicConditionFailed
+	}
+
+	s.publish(col, "update", col.Name, items[0])
+	return items[0], nil
+}
+
 // Delete removes a record by ID while enforcing the collection's row-level "delete" API rule.
 func (s *RecordService) Delete(ctx context.Context, colName string, rawID string, claims *AuthClaims) error {
 	col, err := s.collections.GetByName(ctx, colName)
@@ -488,6 +650,9 @@ func (s *RecordService) Delete(ctx context.Context, colName string, rawID string
 	if s.webhooks != nil {
 		s.webhooks.DispatchAsync(col.Name, "delete", payload)
 	}
+	if s.hooks != nil {
+		s.hooks.RunAfter("afterDelete", col.Name, map[string]any{"collection": col.Name, "record": payload})
+	}
 	return nil
 }
 func sanitizePublishedRecord(col *models.Collection, record any) any {
@@ -533,6 +698,20 @@ func (s *RecordService) publish(col *models.Collection, action, colName string, 
 	if s.webhooks != nil {
 		s.webhooks.DispatchAsync(colName, action, safeRecord)
 	}
+	if s.hooks != nil {
+		switch action {
+		case "create":
+			s.hooks.RunAfter("afterCreate", colName, map[string]any{"collection": colName, "record": safeRecord})
+		case "update":
+			s.hooks.RunAfter("afterUpdate", colName, map[string]any{"collection": colName, "record": safeRecord})
+		}
+	}
+}
+
+// VerifyFileReferencesNotHijacked prevents a non-superuser from attaching a filename that is already
+// owned by an existing record they are not authorized to view (prevents NEW-04 / F-01 File BOLA bypass).
+func (s *RecordService) VerifyFileReferencesNotHijacked(ctx context.Context, col *models.Collection, data models.Record, claims *AuthClaims) error {
+	return s.verifyFileReferencesNotHijacked(ctx, col, data, claims)
 }
 
 // verifyFileReferencesNotHijacked prevents a non-superuser from attaching a filename that is already

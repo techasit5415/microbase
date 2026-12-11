@@ -245,6 +245,19 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		);
 		CREATE INDEX IF NOT EXISTS idx_cron_logs_cid ON _cron_logs (cron_id, created_at DESC);`,
+		`CREATE TABLE IF NOT EXISTS _api_keys (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			key_prefix TEXT NOT NULL,
+			key_hash TEXT UNIQUE NOT NULL,
+			permissions JSONB NOT NULL DEFAULT '{}'::jsonb,
+			enabled BOOLEAN NOT NULL DEFAULT TRUE,
+			expires_at TIMESTAMPTZ,
+			last_used_at TIMESTAMPTZ,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		);
+		CREATE INDEX IF NOT EXISTS idx_api_keys_hash ON _api_keys (key_hash);`,
 	)
 
 	for _, sql := range migrations {

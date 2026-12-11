@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -343,6 +344,18 @@ func bilerp(c00, c10, c01, c11 uint8, fx, fy float64) uint8 {
 	return uint8(v + 0.5)
 }
 
+var thumbCacheKeyRe = regexp.MustCompile(`^thumb_\d+x\d+[ftb]?_(.+)$`)
+
+func unwrapThumbFilename(name string) string {
+	for {
+		m := thumbCacheKeyRe.FindStringSubmatch(name)
+		if len(m) != 2 {
+			return name
+		}
+		name = m[1]
+	}
+}
+
 func (h *FileController) authorizeFileRecordAccess(ctx context.Context, filename, explicitCol, explicitRecID string, claims *services.AuthClaims) error {
 	if claims != nil && claims.Role == "superuser" {
 		return nil
@@ -350,6 +363,7 @@ func (h *FileController) authorizeFileRecordAccess(ctx context.Context, filename
 	if h.collections == nil || h.records == nil {
 		return nil
 	}
+	targetFile := unwrapThumbFilename(filename)
 	if explicitCol != "" && explicitRecID != "" {
 		rec, err := h.records.GetByID(ctx, explicitCol, explicitRecID, claims)
 		if err != nil {
@@ -359,7 +373,7 @@ func (h *FileController) authorizeFileRecordAccess(ctx context.Context, filename
 		if err != nil {
 			return services.ErrForbidden
 		}
-		if !recordReferencesFilename(col.Fields, rec, filename) {
+		if !recordReferencesFilename(col.Fields, rec, targetFile) {
 			return services.ErrForbidden
 		}
 		return nil
@@ -381,7 +395,7 @@ func (h *FileController) authorizeFileRecordAccess(ctx context.Context, filename
 		if len(fileFields) == 0 {
 			continue
 		}
-		matchingIDs, findErr := h.records.FindRecordIDsReferencingFile(ctx, col.Name, fileFields, filename)
+		matchingIDs, findErr := h.records.FindRecordIDsReferencingFile(ctx, col.Name, fileFields, targetFile)
 		if findErr != nil || len(matchingIDs) == 0 {
 			continue
 		}

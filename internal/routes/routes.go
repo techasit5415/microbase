@@ -39,6 +39,8 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 			}
 			if strings.HasPrefix(c.Request().URL.Path, "/_/") {
 				h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+			} else {
+				h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 			}
 			return next(c)
 		}
@@ -86,6 +88,8 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 		colService := services.NewCollectionService(pool, cacheStore)
 		recService := services.NewRecordService(pool, colService, hub, webhookService)
 		authService := services.NewAuthService(pool, cfg.JWTSecret)
+		apiKeyService := services.NewAPIKeyService(pool)
+		authService.SetAPIKeyService(apiKeyService)
 		hooksDir := "./mb_hooks"
 		if cfg != nil && cfg.HooksDir != "" {
 			hooksDir = cfg.HooksDir
@@ -105,7 +109,9 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 		schemaCtrl := controllers.NewSchemaController(colService)
 		recCtrl := controllers.NewRecordController(recService, colService)
 		colAuthCtrl := controllers.NewCollectionAuthController(pool, colService, authService)
+		colAuthCtrl.SetRecordService(recService)
 		superCtrl := controllers.NewSuperuserController(superService)
+		apiKeyCtrl := controllers.NewAPIKeyController(apiKeyService)
 		oauthCtrl := controllers.NewOAuthController(oauthService)
 		realtimeCtrl := controllers.NewRealtimeController(hub, recService, colService, authService)
 		var savedS3 *storage.S3Config
@@ -196,23 +202,28 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 		api.POST("/system/update/apply", opsCtrl.ApplyUpdate, adminOnly)
 
 		// Auth, Superusers & OAuth2/OIDC endpoints.
+		authOriginCheck := middlewares.RequireAllowedOrigin()
 		api.GET("/auth/methods", oauthCtrl.AuthMethods)
 		// Authentication is collection-scoped. Use
 		// /api/collections/:name/{register,auth-with-password,auth-refresh};
 		// no implicit `users` collection or legacy /api/users surface exists.
 		api.GET("/superusers/status", superCtrl.Status)
 		api.GET("/superusers/me", superCtrl.Me, adminOnly)
-		api.POST("/superusers/setup", superCtrl.Setup)
-		api.POST("/superusers/login", superCtrl.Login)
-		api.POST("/collections/_superusers/auth-with-password", superCtrl.Login)
-		api.POST("/admins/auth-with-password", superCtrl.Login)
-		api.POST("/superusers/logout", superCtrl.Logout)
+		api.POST("/superusers/setup", superCtrl.Setup, authOriginCheck)
+		api.POST("/superusers/login", superCtrl.Login, authOriginCheck)
+		api.POST("/collections/_superusers/auth-with-password", superCtrl.Login, authOriginCheck)
+		api.POST("/admins/auth-with-password", superCtrl.Login, authOriginCheck)
+		api.POST("/superusers/logout", superCtrl.Logout, authOriginCheck)
 		api.POST("/superusers", superCtrl.Create, adminOnly)
 		api.PATCH("/superusers/:id", superCtrl.Update, adminOnly)
 		api.DELETE("/superusers/:id", superCtrl.Delete, adminOnly)
+		api.GET("/api-keys", apiKeyCtrl.List, adminOnly)
+		api.POST("/api-keys", apiKeyCtrl.Create, adminOnly)
+		api.PATCH("/api-keys/:id", apiKeyCtrl.Update, adminOnly)
+		api.DELETE("/api-keys/:id", apiKeyCtrl.Delete, adminOnly)
 		api.GET("/auth/oauth/:provider", oauthCtrl.Start)
 		api.GET("/auth/oauth/:provider/callback", oauthCtrl.Callback)
-		api.POST("/auth/oauth/exchange", oauthCtrl.Exchange)
+		api.POST("/auth/oauth/exchange", oauthCtrl.Exchange, authOriginCheck)
 
 		// OAuth2/OIDC Provider Admin Configuration.
 		api.GET("/oauth/providers", oauthCtrl.ListProviders, adminOnly)
@@ -288,11 +299,12 @@ func Register(e *echo.Echo, pool *pgxpool.Pool, cacheStore *cache.SwitchableStor
 		recGroup.POST("/records", recCtrl.Create)
 		recGroup.GET("/records/:id", recCtrl.Get)
 		recGroup.PATCH("/records/:id", recCtrl.Update)
+		recGroup.POST("/records/:id/atomic", recCtrl.Atomic)
 		recGroup.DELETE("/records/:id", recCtrl.Delete)
 		recGroup.POST("/search/vector", recCtrl.VectorSearch)
-		recGroup.POST("/register", colAuthCtrl.Register)
-		recGroup.POST("/auth-with-password", colAuthCtrl.AuthWithPassword)
-		recGroup.POST("/auth-refresh", colAuthCtrl.AuthRefresh)
+		recGroup.POST("/register", colAuthCtrl.Register, authOriginCheck)
+		recGroup.POST("/auth-with-password", colAuthCtrl.AuthWithPassword, authOriginCheck)
+		recGroup.POST("/auth-refresh", colAuthCtrl.AuthRefresh, authOriginCheck)
 	} else {
 		e.GET("/api/superusers/status", func(c echo.Context) error {
 			return response.OK(c, map[string]any{
