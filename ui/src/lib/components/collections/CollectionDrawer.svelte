@@ -320,19 +320,36 @@
 		indexes = indexes.filter((_, i) => i !== pos);
 	}
 
+	let nameInvalid = $state(false);
+	let queryInvalid = $state(false);
+	let shaking = $state(false);
+
+	function pulseShake() {
+		shaking = false;
+		requestAnimationFrame(() => {
+			shaking = true;
+		});
+	}
+
 	async function handleSubmit(e: SubmitEvent) {
 		e.preventDefault();
 		if (isSystem) return;
 		errorMsg = '';
+		nameInvalid = false;
+		queryInvalid = false;
 
 		if (isView) {
 			if (!editing && !/^[a-z][a-z0-9_]{0,62}$/.test(name.trim())) {
+				nameInvalid = true;
+				pulseShake();
 				errorMsg = 'View collection name must start with a lowercase letter (a-z, 0-9, _).';
 				toast.error(errorMsg);
 				return;
 			}
 			const q = viewQuery.trim();
 			if (!q || (!q.toUpperCase().startsWith('SELECT ') && !q.toUpperCase().startsWith('WITH '))) {
+				queryInvalid = true;
+				pulseShake();
 				errorMsg = 'View collection requires a valid SQL SELECT query.';
 				toast.error(errorMsg);
 				return;
@@ -340,6 +357,10 @@
 		} else {
 			const validationErr = validateCollectionForm(name, fields, indexes, Boolean(editing));
 			if (validationErr) {
+				if (!editing && !/^[a-z][a-z0-9_]{0,62}$/.test(name.trim())) {
+					nameInvalid = true;
+				}
+				pulseShake();
 				errorMsg = validationErr;
 				toast.error(validationErr);
 				return;
@@ -463,9 +484,9 @@
 
 	<!-- Name + PocketBase Type Dropdown -->
 	<div class="px-6 pb-4">
-		<div class="flex items-center justify-between gap-3 rounded-md bg-muted/75 px-3.5 py-2.5">
+		<div class="flex items-center justify-between gap-3 rounded-md border border-transparent bg-muted/75 px-3.5 py-2.5 transition {nameInvalid ? 'mb-field-invalid' : ''} {shaking && nameInvalid ? 'animate-shake' : ''}">
 			<div class="min-w-0 flex-1">
-				<label for="col-name" class="block text-xs font-medium text-muted-foreground">
+				<label for="col-name" class="block text-xs font-medium {nameInvalid ? 'text-destructive' : 'text-muted-foreground'}">
 					Name <span class="text-destructive">*</span>
 				</label>
 				<input
@@ -473,7 +494,9 @@
 					type="text"
 					required
 					disabled={Boolean(editing)}
+					aria-invalid={nameInvalid}
 					bind:value={name}
+					oninput={() => (nameInvalid = false)}
 					placeholder="e.g. posts"
 					class="w-full bg-transparent pt-0.5 font-mono text-sm font-medium text-foreground outline-none disabled:opacity-85"
 				/>
@@ -566,12 +589,12 @@
 		{/if}
 	</div>
 
-	<form onsubmit={handleSubmit} class="flex min-h-0 flex-1 flex-col">
+	<form onsubmit={handleSubmit} novalidate class="flex min-h-0 flex-1 flex-col">
 		<div class="flex-1 overflow-y-auto px-6 py-5">
 			{#if activeTab === 'query' && isView}
 				<div class="space-y-3">
 					<div class="flex items-center justify-between">
-						<label for="view-sql" class="text-xs font-semibold text-foreground">
+						<label for="view-sql" class="text-xs font-semibold {queryInvalid ? 'text-destructive' : 'text-foreground'}">
 							Select query <span class="text-destructive">*</span>
 						</label>
 						<span class="text-xs text-muted-foreground">PostgreSQL VIEW (read-only)</span>
@@ -579,10 +602,14 @@
 					<textarea
 						id="view-sql"
 						rows="8"
+						aria-invalid={queryInvalid}
 						value={viewQuery}
-						oninput={(e) => (viewQuery = e.currentTarget.value)}
+						oninput={(e) => {
+							viewQuery = e.currentTarget.value;
+							queryInvalid = false;
+						}}
 						placeholder={'SELECT id, title, created_at FROM posts WHERE published = true'}
-						class="w-full rounded-md border border-input bg-muted/50 p-3.5 font-mono text-xs leading-relaxed outline-none focus:border-ring focus:bg-card"
+						class="w-full rounded-md border border-input bg-muted/50 p-3.5 font-mono text-xs leading-relaxed outline-none focus:border-ring focus:bg-card {queryInvalid ? 'mb-field-invalid' : ''} {shaking && queryInvalid ? 'animate-shake' : ''}"
 					></textarea>
 					<div class="rounded-md border border-border bg-muted/35 p-3 text-xs text-muted-foreground">
 						<div class="mb-1 font-semibold text-foreground">Query caveats:</div>

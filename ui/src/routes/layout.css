@@ -214,6 +214,81 @@
 	animation: mbRowIn 200ms ease-out both;
 }
 
+@keyframes mbShake {
+	0%, 100% { transform: translateX(0); }
+	16% { transform: translateX(-6px); }
+	32% { transform: translateX(6px); }
+	48% { transform: translateX(-4px); }
+	64% { transform: translateX(4px); }
+	80% { transform: translateX(-2px); }
+}
+
+@keyframes mbShimmer {
+	0% { background-position: -200% 0; }
+	100% { background-position: 200% 0; }
+}
+
+@keyframes mbPop {
+	0% { transform: scale(0.86); opacity: 0; }
+	65% { transform: scale(1.04); opacity: 1; }
+	100% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes mbToastBar {
+	from { transform: scaleX(1); }
+	to { transform: scaleX(0); }
+}
+
+.animate-shake {
+	animation: mbShake 380ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+.animate-pop {
+	animation: mbPop 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mb-field-invalid {
+	border-color: var(--destructive) !important;
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--destructive) 22%, transparent);
+	transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.mb-skeleton {
+	background: linear-gradient(
+		90deg,
+		var(--muted) 25%,
+		color-mix(in srgb, var(--muted) 55%, var(--card)) 50%,
+		var(--muted) 75%
+	);
+	background-size: 200% 100%;
+	animation: mbShimmer 1.35s ease-in-out infinite;
+}
+
+/* Global tactile press feedback on interactive controls */
+button:not(:disabled),
+[role='switch']:not(:disabled) {
+	transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease, box-shadow 150ms ease;
+}
+
+button:not(:disabled):active,
+[role='switch']:not(:disabled):active {
+	transform: scale(0.97);
+}
+
+input,
+textarea,
+select {
+	transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*, *::before, *::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+	}
+}
+
 /* Table density presets controlled via uiPrefs */
 :root[data-density='compact'] {
 	--row-py: 0.375rem;

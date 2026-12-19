@@ -103,6 +103,57 @@
 	let errorMsg = $state('');
 	let saving = $state(false);
 	let initialSnapshot = $state('');
+	let invalidFields = $state<Record<string, string>>({});
+	let shaking = $state(false);
+	let formEl = $state<HTMLFormElement | null>(null);
+
+	function clearFieldError(name: string) {
+		if (invalidFields[name]) {
+			const next = { ...invalidFields };
+			delete next[name];
+			invalidFields = next;
+		}
+	}
+
+	function triggerValidationError(errors: Record<string, string>) {
+		invalidFields = errors;
+		shaking = false;
+		requestAnimationFrame(() => {
+			shaking = true;
+			const firstKey = Object.keys(errors)[0];
+			if (firstKey && formEl) {
+				const el = formEl.querySelector<HTMLElement>(`[data-field="${CSS.escape(firstKey)}"]`);
+				el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+			}
+		});
+		const firstMsg = Object.values(errors)[0] || 'Please fill in all required fields.';
+		errorMsg = firstMsg;
+		toast.error(firstMsg);
+	}
+
+	$effect(() => {
+		// Automatically clear red highlight once a previously invalid field gets a non-empty value.
+		const keys = Object.keys(invalidFields);
+		if (keys.length === 0) return;
+		let changed = false;
+		const next = { ...invalidFields };
+		for (const k of keys) {
+			if (k === 'email' && email.trim().includes('@')) {
+				delete next[k];
+				changed = true;
+			} else if (k === 'password' && password.length >= 8) {
+				delete next[k];
+				changed = true;
+			} else if (k === 'confirmPassword' && confirmPassword === password && confirmPassword.length > 0) {
+				delete next[k];
+				changed = true;
+			} else if (values[k] && values[k].trim() !== '') {
+				delete next[k];
+				changed = true;
+			}
+		}
+		if (changed) invalidFields = next;
+	});
 
 	let isSuperuser = $derived(collection.name === '_superusers');
 	let isEditableSystem = $derived(collection.name === '_authOrigins' || collection.name === '_oauth_accounts');
@@ -221,6 +272,8 @@
 			showPassword = false;
 			openRelationPicker = null;
 			errorMsg = '';
+			invalidFields = {};
+			shaking = false;
 			hoveredRelationTooltip = null;
 			initialSnapshot = untrack(() => buildSnapshot());
 			loadRelationChoices(collection.fields ?? []);
@@ -279,29 +332,41 @@
 	async function handleSubmit(e: SubmitEvent) {
 		e.preventDefault();
 		errorMsg = '';
+		invalidFields = {};
+
+		// Collect all missing/invalid required fields first so they highlight red & shake together.
+		const fieldErrors: Record<string, string> = {};
+		if (isAuth) {
+			if (!email.trim().includes('@')) {
+				fieldErrors.email = 'Please enter a valid email address.';
+			}
+			if (!editingRecord || password.length > 0) {
+				if (password.length < 8) {
+					fieldErrors.password = 'Password must be at least 8 characters.';
+				}
+				if (password !== confirmPassword) {
+					fieldErrors.confirmPassword = 'Passwords do not match.';
+				}
+			}
+		}
+		if (!isSuperuser) {
+			for (const f of customFields) {
+				if (f.required && !f.autogenerate_pattern && f.type !== 'autodate' && f.type !== 'boolean') {
+					const raw = (values[f.name] ?? '').trim();
+					if (!raw) {
+						fieldErrors[f.name] = `Field "${f.name}" is required.`;
+					}
+				}
+			}
+		}
+		if (Object.keys(fieldErrors).length > 0) {
+			triggerValidationError(fieldErrors);
+			return;
+		}
+
 		saving = true;
 		try {
 			if (isSuperuser) {
-				if (!email.trim().includes('@')) {
-					errorMsg = 'Please enter a valid email address.';
-					toast.error(errorMsg);
-					saving = false;
-					return;
-				}
-				if (!editingRecord || password.length > 0) {
-					if (password.length < 8) {
-						errorMsg = 'Password must be at least 8 characters.';
-						toast.error(errorMsg);
-						saving = false;
-						return;
-					}
-					if (password !== confirmPassword) {
-						errorMsg = 'Passwords do not match.';
-						toast.error(errorMsg);
-						saving = false;
-						return;
-					}
-				}
 				if (editingRecord && (typeof editingRecord.id === 'number' || typeof editingRecord.id === 'string')) {
 					await updateSuperuser(editingRecord.id, {
 						email: email.trim(),
@@ -311,26 +376,6 @@
 					await createSuperuser(email.trim(), password);
 				}
 			} else if (isAuth) {
-				if (!email.trim().includes('@')) {
-					errorMsg = 'Please enter a valid email address.';
-					toast.error(errorMsg);
-					saving = false;
-					return;
-				}
-				if (!editingRecord || password.length > 0) {
-					if (password.length < 8) {
-						errorMsg = 'Password must be at least 8 characters.';
-						toast.error(errorMsg);
-						saving = false;
-						return;
-					}
-					if (password !== confirmPassword) {
-						errorMsg = 'Passwords do not match.';
-						toast.error(errorMsg);
-						saving = false;
-						return;
-					}
-				}
 				const { payload: customPayload, error: customErr } = buildAndValidateRecordPayload(
 					customFields,
 					values,
@@ -462,7 +507,7 @@
 		</div>
 	</div>
 
-	<form onsubmit={handleSubmit} class="flex min-h-0 flex-1 flex-col">
+	<form bind:this={formEl} onsubmit={handleSubmit} novalidate class="flex min-h-0 flex-1 flex-col">
 		<div class="flex-1 space-y-3.5 overflow-y-auto px-6 py-3">
 			<!-- id field (PocketBase style filled box) -->
 			<div class="rounded-[5px] bg-secondary/75 px-3.5 py-2.5 transition focus-within:bg-secondary focus-within:ring-2 focus-within:ring-foreground/15">
@@ -483,9 +528,12 @@
 
 			{#if isAuth}
 				<!-- email box with inline Public: Off/On toggle (PocketBase style) -->
-				<div class="rounded-[5px] bg-secondary/75 px-3.5 py-2.5 transition focus-within:bg-secondary focus-within:ring-2 focus-within:ring-foreground/15">
+				<div
+					data-field="email"
+					class="rounded-[5px] border border-transparent bg-secondary/75 px-3.5 py-2.5 transition focus-within:bg-secondary focus-within:ring-2 focus-within:ring-foreground/15 {invalidFields.email ? 'mb-field-invalid' : ''} {shaking && invalidFields.email ? 'animate-shake' : ''}"
+				>
 					<div class="mb-1 flex items-center justify-between">
-						<label for="u-email" class="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+						<label for="u-email" class="flex items-center gap-1.5 text-xs font-medium {invalidFields.email ? 'text-destructive' : 'text-muted-foreground'}">
 							<Mail class="h-3.5 w-3.5" />
 							<span>email <span class="text-destructive">*</span></span>
 						</label>
@@ -505,11 +553,18 @@
 						id="u-email"
 						type="email"
 						required
+						aria-invalid={Boolean(invalidFields.email)}
 						value={email}
-						oninput={(e) => (email = e.currentTarget.value)}
+						oninput={(e) => {
+							email = e.currentTarget.value;
+							clearFieldError('email');
+						}}
 						placeholder="user@example.com"
 						class="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground/60"
 					/>
+					{#if invalidFields.email}
+						<p class="mt-1 text-[11px] font-medium text-destructive">{invalidFields.email}</p>
+					{/if}
 				</div>
 
 				{#if editingRecord}
@@ -531,7 +586,10 @@
 				{#if !editingRecord || changePassword}
 				<!-- Unified Split Password + Confirm box (PocketBase style) -->
 				<div transition:slide={{ duration: 160, easing: cubicOut }}>
-					<div class="grid grid-cols-1 divide-y divide-border/60 rounded-[5px] bg-secondary/75 transition focus-within:bg-secondary focus-within:ring-2 focus-within:ring-foreground/15 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+					<div
+						data-field={invalidFields.password ? 'password' : 'confirmPassword'}
+						class="grid grid-cols-1 divide-y divide-border/60 rounded-[5px] border border-transparent bg-secondary/75 transition focus-within:bg-secondary focus-within:ring-2 focus-within:ring-foreground/15 sm:grid-cols-2 sm:divide-x sm:divide-y-0 {invalidFields.password || invalidFields.confirmPassword ? 'mb-field-invalid' : ''} {shaking && (invalidFields.password || invalidFields.confirmPassword) ? 'animate-shake' : ''}"
+					>
 						<div class="px-3.5 py-2.5">
 							<label for="u-pass" class="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
 								<Lock class="h-3.5 w-3.5" />
@@ -627,6 +685,10 @@
 
 			{#if !isSuperuser}
 				{#each customFields as field (field.name)}
+					<div
+						data-field={field.name}
+						class="rounded-[5px] border border-transparent transition {invalidFields[field.name] ? 'mb-field-invalid' : ''} {shaking && invalidFields[field.name] ? 'animate-shake' : ''}"
+					>
 					{#if field.type === 'boolean'}
 						<div class="flex items-center gap-3 py-1">
 							<Switch
@@ -961,6 +1023,10 @@
 							{/if}
 						</div>
 					{/if}
+					{#if invalidFields[field.name]}
+						<p class="px-2 pb-1.5 text-[11px] font-medium text-destructive">{invalidFields[field.name]}</p>
+					{/if}
+					</div>
 				{/each}
 			{/if}
 

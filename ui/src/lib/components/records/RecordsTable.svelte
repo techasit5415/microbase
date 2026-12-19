@@ -2,6 +2,7 @@
 	import { cubicOut } from 'svelte/easing';
 	import { fly } from 'svelte/transition';
 	import JsonHighlight from '#lib/components/ui/JsonHighlight.svelte';
+	import Skeleton from '#lib/components/ui/Skeleton.svelte';
 	import {
 		ArrowDown,
 		ArrowRight,
@@ -361,11 +362,25 @@
 		</thead>
 		<tbody class="divide-y divide-border transition-opacity duration-150 {showSlowLoading && items.length > 0 ? 'opacity-65' : 'opacity-100'}">
 			{#if loading && items.length === 0}
-				<tr>
-					<td colspan={columns.length + 2} class="px-5 py-12 text-center text-xs text-muted-foreground">
-						Loading records...
-					</td>
-				</tr>
+				{#each Array(7) as _, rowIdx}
+					<tr class="animate-fade-in" style="animation-delay: {rowIdx * 35}ms">
+						{#if !readOnly && onBulkDelete}
+							<td class="px-4 py-[var(--row-py)]">
+								<Skeleton class="h-4 w-4 rounded" />
+							</td>
+						{/if}
+						{#each columns as _, colIdx}
+							<td class="px-3 py-[var(--row-py)]">
+								<Skeleton class="h-4 {colIdx === 0 ? 'w-20' : colIdx % 2 === 0 ? 'w-32' : 'w-24'}" />
+							</td>
+						{/each}
+						{#if !readOnly}
+							<td class="px-3 py-[var(--row-py)] text-right">
+								<Skeleton class="ml-auto h-4 w-6" />
+							</td>
+						{/if}
+					</tr>
+				{/each}
 			{:else if items.length === 0}
 				<tr>
 					<td colspan={columns.length + 2} class="px-5 py-12 text-center text-xs text-muted-foreground">

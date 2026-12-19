@@ -24,6 +24,24 @@
 	let showPassword = $state(false);
 	let submitting = $state(false);
 	let errorMsg = $state('');
+	let invalidFields = $state<Record<string, string>>({});
+	let shakeTick = $state(0);
+
+	function clearInvalid(field: string) {
+		if (invalidFields[field]) {
+			const next = { ...invalidFields };
+			delete next[field];
+			invalidFields = next;
+		}
+	}
+
+	function triggerValidationShake(errors: Record<string, string>) {
+		invalidFields = errors;
+		shakeTick++;
+		const firstMsg = Object.values(errors)[0] || 'Please fill in all required fields';
+		errorMsg = firstMsg;
+		toast.error(firstMsg);
+	}
 
 		async function checkStatus() {
 		checking = true;
@@ -90,10 +108,26 @@
 			if (fPass) password = fPass;
 		}
 
-		if (!hasSuperuser && password !== confirmPassword) {
-			errorMsg = 'Passwords do not match';
+		const nextErrors: Record<string, string> = {};
+		if (!email.trim() || !email.trim().includes('@')) {
+			nextErrors.email = 'Please enter a valid email address';
+		}
+		if (!password || password.length < 8) {
+			nextErrors.password = 'Password must be at least 8 characters';
+		}
+		if (!hasSuperuser) {
+			if (!confirmPassword || password !== confirmPassword) {
+				nextErrors.confirmPassword = 'Passwords do not match';
+			}
+			if (otp.trim().length !== 8) {
+				nextErrors.otp = 'Enter the 8-digit setup OTP from the server log';
+			}
+		}
+		if (Object.keys(nextErrors).length > 0) {
+			triggerValidationShake(nextErrors);
 			return;
 		}
+		invalidFields = {};
 
 		submitting = true;
 		try {
@@ -192,100 +226,136 @@ JWT_SECRET=replace-with-a-random-32-char-secret</pre>
 					</p>
 				</div>
 
-				<form onsubmit={handleSubmit} class="space-y-4">
-					<div>
-						<label for="su-email" class="mb-1.5 block text-xs font-medium text-foreground">
-							Email
-						</label>
-						<div class="relative">
-							<User class="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-							<input
-								id="su-email"
-								name="email"
-								autocomplete="username"
-								type="email"
-								required
-								value={email}
-								oninput={(e) => (email = e.currentTarget.value)}
-								placeholder="admin@microbase.dev"
-								class="w-full rounded-md border border-input bg-muted/30 py-2.5 pr-3.5 pl-10 text-sm outline-none transition focus:border-ring focus:bg-background"
-							/>
+				<form onsubmit={handleSubmit} novalidate class="space-y-4">
+					{#key `${shakeTick}-${Boolean(invalidFields.email)}`}
+						<div class={invalidFields.email ? 'animate-shake' : ''}>
+							<label for="su-email" class="mb-1.5 block text-xs font-medium {invalidFields.email ? 'text-destructive' : 'text-foreground'}">
+								Email <span class="text-destructive">*</span>
+							</label>
+							<div class="relative">
+								<User class="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 {invalidFields.email ? 'text-destructive' : 'text-muted-foreground'}" />
+								<input
+									id="su-email"
+									name="email"
+									autocomplete="username"
+									type="email"
+									required
+									aria-invalid={Boolean(invalidFields.email)}
+									value={email}
+									oninput={(e) => {
+										email = e.currentTarget.value;
+										clearInvalid('email');
+									}}
+									placeholder="admin@microbase.dev"
+									class="w-full rounded-md border border-input bg-muted/30 py-2.5 pr-3.5 pl-10 text-sm outline-none transition focus:border-ring focus:bg-background {invalidFields.email ? 'mb-field-invalid' : ''}"
+								/>
+							</div>
+							{#if invalidFields.email}
+								<p class="mt-1 text-[11px] font-medium text-destructive">{invalidFields.email}</p>
+							{/if}
 						</div>
-					</div>
+					{/key}
 
-					<div>
-						<label for="su-pass" class="mb-1.5 block text-xs font-medium text-foreground">
-							Password
-						</label>
-						<div class="relative">
-							<Lock class="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-							<input
-								id="su-pass"
-								name="password"
-								autocomplete={hasSuperuser ? 'current-password' : 'new-password'}
-								type={showPassword ? 'text' : 'password'}
-								required
-								minlength="8"
-								value={password}
-								oninput={(e) => (password = e.currentTarget.value)}
-								placeholder="••••••••"
-								class="w-full rounded-md border border-input bg-muted/30 py-2.5 pr-10 pl-10 text-sm outline-none transition focus:border-ring focus:bg-background"
-							/>
-							<button
-								type="button"
-								onclick={() => (showPassword = !showPassword)}
-								title={showPassword ? 'Hide password' : 'Show password'}
-								class="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded p-1 text-muted-foreground hover:text-foreground"
-							>
-								{#if showPassword}
-									<EyeOff class="h-4 w-4" />
-								{:else}
-									<Eye class="h-4 w-4" />
-								{/if}
-							</button>
+					{#key `${shakeTick}-${Boolean(invalidFields.password)}`}
+						<div class={invalidFields.password ? 'animate-shake' : ''}>
+							<label for="su-pass" class="mb-1.5 block text-xs font-medium {invalidFields.password ? 'text-destructive' : 'text-foreground'}">
+								Password <span class="text-destructive">*</span>
+							</label>
+							<div class="relative">
+								<Lock class="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 {invalidFields.password ? 'text-destructive' : 'text-muted-foreground'}" />
+								<input
+									id="su-pass"
+									name="password"
+									autocomplete={hasSuperuser ? 'current-password' : 'new-password'}
+									type={showPassword ? 'text' : 'password'}
+									required
+									minlength="8"
+									aria-invalid={Boolean(invalidFields.password)}
+									value={password}
+									oninput={(e) => {
+										password = e.currentTarget.value;
+										clearInvalid('password');
+									}}
+									placeholder="••••••••"
+									class="w-full rounded-md border border-input bg-muted/30 py-2.5 pr-10 pl-10 text-sm outline-none transition focus:border-ring focus:bg-background {invalidFields.password ? 'mb-field-invalid' : ''}"
+								/>
+								<button
+									type="button"
+									onclick={() => (showPassword = !showPassword)}
+									title={showPassword ? 'Hide password' : 'Show password'}
+									class="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded p-1 text-muted-foreground hover:text-foreground"
+								>
+									{#if showPassword}
+										<EyeOff class="h-4 w-4" />
+									{:else}
+										<Eye class="h-4 w-4" />
+									{/if}
+								</button>
+							</div>
+							{#if invalidFields.password}
+								<p class="mt-1 text-[11px] font-medium text-destructive">{invalidFields.password}</p>
+							{/if}
 						</div>
-					</div>
+					{/key}
 
 					{#if !hasSuperuser}
-						<div>
-							<label for="su-confirm" class="mb-1.5 block text-xs font-medium text-foreground">
-								Confirm password
-							</label>
-							<div class="relative">
-								<Lock class="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-								<input
-									id="su-confirm"
-									type="password"
-									required
-									minlength="8"
-									value={confirmPassword}
-									oninput={(e) => (confirmPassword = e.currentTarget.value)}
-									placeholder="••••••••"
-									class="w-full rounded-md border border-input bg-muted/30 py-2.5 pr-3.5 pl-10 text-sm outline-none transition focus:border-ring focus:bg-background"
-								/>
+						{#key `${shakeTick}-${Boolean(invalidFields.confirmPassword)}`}
+							<div class={invalidFields.confirmPassword ? 'animate-shake' : ''}>
+								<label for="su-confirm" class="mb-1.5 block text-xs font-medium {invalidFields.confirmPassword ? 'text-destructive' : 'text-foreground'}">
+									Confirm password <span class="text-destructive">*</span>
+								</label>
+								<div class="relative">
+									<Lock class="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 {invalidFields.confirmPassword ? 'text-destructive' : 'text-muted-foreground'}" />
+									<input
+										id="su-confirm"
+										type="password"
+										required
+										minlength="8"
+										aria-invalid={Boolean(invalidFields.confirmPassword)}
+										value={confirmPassword}
+										oninput={(e) => {
+											confirmPassword = e.currentTarget.value;
+											clearInvalid('confirmPassword');
+										}}
+										placeholder="••••••••"
+										class="w-full rounded-md border border-input bg-muted/30 py-2.5 pr-3.5 pl-10 text-sm outline-none transition focus:border-ring focus:bg-background {invalidFields.confirmPassword ? 'mb-field-invalid' : ''}"
+									/>
+								</div>
+								{#if invalidFields.confirmPassword}
+									<p class="mt-1 text-[11px] font-medium text-destructive">{invalidFields.confirmPassword}</p>
+								{/if}
 							</div>
-						</div>
+						{/key}
 
-						<div>
-							<label for="su-otp" class="mb-1.5 block text-xs font-medium text-foreground">
-								8-Digit Setup OTP <span class="text-muted-foreground">(valid 5m)</span>
-							</label>
-							<div class="relative">
-								<KeyRound class="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-								<input
-									id="su-otp"
-									type="text"
-									inputmode="numeric"
-									required
-									minlength="8"
-									maxlength="8"
-									value={otp}
-									oninput={(e) => (otp = e.currentTarget.value.replace(/\D/g, '').slice(0, 8))}
-									placeholder="12345678"
-									class="w-full rounded-md border border-input bg-muted/30 py-2.5 pr-3.5 pl-10 font-mono text-sm tracking-[0.25em] outline-none transition focus:border-ring focus:bg-background"
-								/>
+						{#key `${shakeTick}-${Boolean(invalidFields.otp)}`}
+							<div class={invalidFields.otp ? 'animate-shake' : ''}>
+								<label for="su-otp" class="mb-1.5 block text-xs font-medium {invalidFields.otp ? 'text-destructive' : 'text-foreground'}">
+									8-Digit Setup OTP <span class="text-destructive">*</span> <span class="text-muted-foreground">(valid 5m)</span>
+								</label>
+								<div class="relative">
+									<KeyRound class="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 {invalidFields.otp ? 'text-destructive' : 'text-muted-foreground'}" />
+									<input
+										id="su-otp"
+										type="text"
+										inputmode="numeric"
+										required
+										minlength="8"
+										maxlength="8"
+										aria-invalid={Boolean(invalidFields.otp)}
+										value={otp}
+										oninput={(e) => {
+											otp = e.currentTarget.value.replace(/\D/g, '').slice(0, 8);
+											clearInvalid('otp');
+										}}
+										placeholder="12345678"
+										class="w-full rounded-md border border-input bg-muted/30 py-2.5 pr-3.5 pl-10 font-mono text-sm tracking-[0.25em] outline-none transition focus:border-ring focus:bg-background {invalidFields.otp ? 'mb-field-invalid' : ''}"
+									/>
+								</div>
+								{#if invalidFields.otp}
+									<p class="mt-1 text-[11px] font-medium text-destructive">{invalidFields.otp}</p>
+								{/if}
 							</div>
-						</div>
+						{/key}
 					{/if}
 
 					{#if errorMsg}

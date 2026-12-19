@@ -1,7 +1,11 @@
+export type ToastType = 'success' | 'error' | 'warning' | 'info';
+
 export interface ToastItem {
 	id: number;
-	type: 'success' | 'error';
+	type: ToastType;
 	message: string;
+	durationMs: number;
+	paused?: boolean;
 }
 
 class ToastStore {
@@ -11,10 +15,10 @@ class ToastStore {
 	private remaining = new Map<number, number>();
 	private startedAt = new Map<number, number>();
 
-	show(type: 'success' | 'error', message: string, durationMs?: number) {
+	show(type: ToastType, message: string, durationMs?: number) {
 		const id = this.nextId++;
-		const ms = durationMs ?? (type === 'error' ? 10000 : 6000);
-		this.items = [...this.items, { id, type, message }];
+		const ms = durationMs ?? (type === 'error' ? 10000 : type === 'warning' ? 7500 : 5000);
+		this.items = [...this.items, { id, type, message, durationMs: ms, paused: false }];
 		this.remaining.set(id, ms);
 		this.startTimer(id, ms);
 	}
@@ -31,20 +35,30 @@ class ToastStore {
 		clearTimeout(t);
 		this.timers.delete(id);
 		const elapsed = Date.now() - (this.startedAt.get(id) ?? Date.now());
-		const rem = Math.max(1500, (this.remaining.get(id) ?? 6000) - elapsed);
+		const rem = Math.max(1500, (this.remaining.get(id) ?? 5000) - elapsed);
 		this.remaining.set(id, rem);
+		this.items = this.items.map((item) => (item.id === id ? { ...item, paused: true } : item));
 	}
 
 	resume(id: number) {
 		if (this.timers.has(id)) return;
 		const rem = this.remaining.get(id);
 		if (rem !== undefined) {
+			this.items = this.items.map((item) => (item.id === id ? { ...item, paused: false } : item));
 			this.startTimer(id, rem);
 		}
 	}
 
 	success(message: string, durationMs?: number) {
 		this.show('success', message, durationMs);
+	}
+
+	info(message: string, durationMs?: number) {
+		this.show('info', message, durationMs);
+	}
+
+	warning(message: string, durationMs?: number) {
+		this.show('warning', message, durationMs);
 	}
 
 	error(err: unknown, fallback = 'Something went wrong', durationMs?: number) {

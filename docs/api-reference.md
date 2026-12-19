@@ -178,7 +178,7 @@ All user-created collections use cryptographically random PocketBase-compatible 
 | `POST` | `/api/collections/_superusers/auth-refresh` | `Admin` | Refresh superuser JWT returning `{ token, record, user }` |
 | `GET` | `/api/collections/:name/auth-methods` | `Public` | PocketBase v0.23+ auth methods discovery with PKCE `codeVerifier`/`codeChallenge` & `authURL` |
 | `POST` | `/api/collections/:name/auth-with-oauth2` | `Public` | Exchange OAuth2/OIDC code (`authWithOAuth2Code`) returning `{ token, record, meta: { accessToken, rawUser } }` |
-| `GET` / `POST` / `DELETE` | `/api/keys` | `Admin` | Manage scoped API keys (`anon` / `service_role`, SHA-256 hashed at rest; sent via `apikey` or `X-API-Key`) |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/api-keys` (alias `/api/keys`) | `Admin` | Manage least-privilege scoped API keys (`mbk_*` with per-collection `permissions`, SHA-256 hashed at rest; sent via `X-API-Key` or `apikey`) |
 | `GET` / `POST` / `DELETE` | `/api/rpc` | `Admin` | Register allowlisted PostgreSQL functions (`public`, `auth`, `admin`, `locked`) |
 | `POST` | `/api/rpc/:fn` & `/rest/v1/rpc/:fn` | `RPC Rule` | Execute allowlisted PostgreSQL function inside `SET LOCAL request.jwt.claims` transaction (15s timeout) |
 | `GET` | `/api/schema/types.ts` | `Admin` | Download auto-generated TypeScript interfaces & `Database` map |
