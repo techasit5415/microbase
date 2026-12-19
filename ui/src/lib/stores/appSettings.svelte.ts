@@ -12,6 +12,7 @@ export interface AppSettingsData {
 		timeout: number;
 	};
 	trusted_proxy: {
+		cidrs: string[];
 		enabled: boolean;
 		headers: string[];
 	};
@@ -28,7 +29,7 @@ const defaults: AppSettingsData = {
 	accent_color: '#25272d',
 	hide_controls: false,
 	batch: { enabled: true, max_requests: 50, timeout: 10 },
-	trusted_proxy: { enabled: false, headers: ['X-Forwarded-For', 'X-Real-IP'] },
+	trusted_proxy: { enabled: false, headers: ['X-Forwarded-For', 'X-Real-IP'], cidrs: [] },
 	superuser_ips: { enabled: false, allowed_ips: ['127.0.0.1', '::1'] }
 };
 

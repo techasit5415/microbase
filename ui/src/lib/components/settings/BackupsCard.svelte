@@ -135,8 +135,8 @@
 		<div class="flex items-center gap-2">
 			<label class="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-3 py-2 text-xs font-medium hover:bg-muted">
 				<Upload class="h-3.5 w-3.5" />
-				Upload .sql
-				<input type="file" accept=".sql" class="hidden" onchange={(e) => uploadBackup(e.currentTarget.files?.[0])} />
+				Upload .dump
+				<input type="file" accept=".dump" class="hidden" onchange={(e) => uploadBackup(e.currentTarget.files?.[0])} />
 			</label>
 			<button type="button" disabled={creating} onclick={createBackup} class="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-foreground px-3.5 py-2 text-xs font-semibold text-background hover:opacity-90 disabled:opacity-50">
 				<Plus class="h-3.5 w-3.5" />

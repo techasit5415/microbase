@@ -102,7 +102,9 @@ func (s *AuthService) GenerateToken(u models.User) (string, error) {
 	}
 	var v string
 	if s.pool != nil {
-		_ = s.pool.QueryRow(context.Background(), `SELECT password_hash FROM _superusers WHERE id::text=$1`, u.ID).Scan(&v)
+		if err := s.pool.QueryRow(context.Background(), `SELECT password_hash || ':' || session_version::text FROM _superusers WHERE id::text=$1`, u.ID).Scan(&v); err != nil {
+			return "", ErrInvalidToken
+		}
 	}
 	n := time.Now()
 	c := AuthClaims{UserID: u.ID, Email: u.Email, Role: "superuser", TokenKey: session(v), RegisteredClaims: jwt.RegisteredClaims{IssuedAt: jwt.NewNumericDate(n), ExpiresAt: jwt.NewNumericDate(n.Add(tokenTTL))}}
@@ -133,7 +135,7 @@ func (s *AuthService) VerifySession(x context.Context, c *AuthClaims) error {
 	var v string
 	var e error
 	if c.Role == "superuser" {
-		e = s.pool.QueryRow(x, `SELECT password_hash FROM _superusers WHERE id::text=$1`, c.UserID).Scan(&v)
+		e = s.pool.QueryRow(x, `SELECT password_hash || ':' || session_version::text FROM _superusers WHERE id::text=$1`, c.UserID).Scan(&v)
 	} else if models.IsValidIdentifier(c.Collection) && c.RecordID != "" {
 		e = s.pool.QueryRow(x, fmt.Sprintf(`SELECT COALESCE(token_key,'') FROM "%s" WHERE id::text=$1`, c.Collection), c.RecordID).Scan(&v)
 	} else {
@@ -168,6 +170,10 @@ func (s *AuthService) GenerateFileToken(c *AuthClaims) (string, error) {
 		return "", ErrInvalidToken
 	}
 	n := time.Now()
+	expires := n.Add(2 * time.Minute)
+	if c.ExpiresAt != nil && c.ExpiresAt.Time.Before(expires) {
+		expires = c.ExpiresAt.Time
+	}
 	sub := c.RecordID
 	if sub == "" {
 		sub = c.UserID
@@ -183,7 +189,7 @@ func (s *AuthService) GenerateFileToken(c *AuthClaims) (string, error) {
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   sub,
 			IssuedAt:  jwt.NewNumericDate(n),
-			ExpiresAt: jwt.NewNumericDate(n.Add(2 * time.Minute)),
+			ExpiresAt: jwt.NewNumericDate(expires),
 		},
 	}).SignedString(s.jwtSecret)
 }

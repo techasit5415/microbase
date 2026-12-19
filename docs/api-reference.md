@@ -158,11 +158,30 @@ All user-created collections use cryptographically random PocketBase-compatible 
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| `GET` | `/api/realtime` | `OptionalAuth` | Server-Sent Events (SSE) stream (`?collection=posts`; only endpoint accepting `?token=` query param) |
+| `GET` | `/api/realtime` | `OptionalAuth` | Server-Sent Events (SSE) stream: omit `?collection=` for PocketBase `PB_CONNECT` mode, or pass `?collection=posts` for legacy mode |
+| `POST` | `/api/realtime` | `OptionalAuth` | PocketBase-compatible subscription registration (`{ clientId, subscriptions }`, enforces IP ownership) |
+| `POST` | `/api/realtime/broadcast` | `Auth` | Publish ephemeral channel message (`{ channel, event, payload }`, max 64 KB) |
+| `GET` / `POST` | `/api/realtime/presence/:channel` | `Auth` | List or track/untrack ephemeral presence state (max 8 KB) per channel |
 | `POST` | `/api/files` | `Auth` | Upload file to local disk or S3/R2/MinIO (max 20 MB) |
 | `POST` | `/api/files/token` | `Auth` | Mint a short-lived (2-minute) signed token for protected file downloads |
-| `GET` | `/api/files/:filename` | `Public` / `Token` | Serve uploaded file (pass `?protected=1` with `?token=` or Bearer auth; preset `?thumb=WxH` sizes) |
+| `GET` | `/api/files/:collection/:recordId/:filename` | `Rule` / `Token` | Serve record-scoped file with collection `view` rule check and `?thumb=WxH` resizing |
+| `GET` / `POST` / `PUT` / `DELETE` | `/api/storage/buckets` | `Admin` | Manage Supabase-style storage buckets (`public`, `max_file_size`, `allowed_mime_types`) |
+| `POST` / `GET` / `DELETE` | `/api/storage/buckets/:bucket/objects/*` | `Bucket Policy` | Upload, serve, or delete bucket objects with MIME & path-traversal checks |
+| `POST` | `/api/storage/buckets/:bucket/sign` | `Auth` | Mint AWS SigV4 presigned `GET`/`PUT` S3 URL (or local signed token URL) |
 | `POST` | `/api/batch` | `OptionalAuth` | Execute up to 50 sub-requests in a single HTTP round-trip (preserves client IP, blocks recursive `/api/batch`) |
+
+### PocketBase SDK v0.29+ & Supabase Compatibility Endpoints
+
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| `POST` | `/api/collections/_superusers/auth-with-password` | `Public` | Superuser login accepting `identity` or `email`, returning `{ token, record, user }` |
+| `POST` | `/api/collections/_superusers/auth-refresh` | `Admin` | Refresh superuser JWT returning `{ token, record, user }` |
+| `GET` | `/api/collections/:name/auth-methods` | `Public` | PocketBase v0.23+ auth methods discovery with PKCE `codeVerifier`/`codeChallenge` & `authURL` |
+| `POST` | `/api/collections/:name/auth-with-oauth2` | `Public` | Exchange OAuth2/OIDC code (`authWithOAuth2Code`) returning `{ token, record, meta: { accessToken, rawUser } }` |
+| `GET` / `POST` / `DELETE` | `/api/keys` | `Admin` | Manage scoped API keys (`anon` / `service_role`, SHA-256 hashed at rest; sent via `apikey` or `X-API-Key`) |
+| `GET` / `POST` / `DELETE` | `/api/rpc` | `Admin` | Register allowlisted PostgreSQL functions (`public`, `auth`, `admin`, `locked`) |
+| `POST` | `/api/rpc/:fn` & `/rest/v1/rpc/:fn` | `RPC Rule` | Execute allowlisted PostgreSQL function inside `SET LOCAL request.jwt.claims` transaction (15s timeout) |
+| `GET` | `/api/schema/types.ts` | `Admin` | Download auto-generated TypeScript interfaces & `Database` map |
 
 ---
 

@@ -62,6 +62,7 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 			created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 			updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		);`,
+		`ALTER TABLE _superusers ADD COLUMN IF NOT EXISTS session_version BIGINT NOT NULL DEFAULT 0;`,
 		// Upgrade the old sequential superuser key in place.  Sessions are
 		// intentionally invalidated because their subject changes.
 		`DO $$
@@ -258,6 +259,21 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		);
 		CREATE INDEX IF NOT EXISTS idx_api_keys_hash ON _api_keys (key_hash);`,
+		`CREATE TABLE IF NOT EXISTS _rpc_functions (
+			name TEXT PRIMARY KEY,
+			schema_name TEXT NOT NULL DEFAULT 'public',
+			access_rule TEXT NOT NULL DEFAULT 'locked',
+			description TEXT NOT NULL DEFAULT '',
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		);`,
+		`CREATE TABLE IF NOT EXISTS _storage_buckets (
+			name TEXT PRIMARY KEY,
+			public BOOLEAN NOT NULL DEFAULT FALSE,
+			max_file_size BIGINT NOT NULL DEFAULT 20971520,
+			allowed_mime_types JSONB NOT NULL DEFAULT '[]'::jsonb,
+			api_rules JSONB NOT NULL DEFAULT '{}'::jsonb,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		);`,
 	)
 
 	for _, sql := range migrations {

@@ -46,6 +46,21 @@ func NewSuperuserService(pool *pgxpool.Pool, authSvc *AuthService, c cache.Cache
 	return &SuperuserService{pool: pool, auth: authSvc, cache: c}
 }
 
+// RevokeSessions increments the account's version, invalidating all existing sessions.
+func (s *SuperuserService) RevokeSessions(ctx context.Context, id string) error {
+	if s.pool == nil || id == "" {
+		return ErrInvalidToken
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE _superusers SET session_version = session_version + 1 WHERE id::text = $1`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrInvalidToken
+	}
+	return nil
+}
+
 // HasSuperuser reports whether at least one superuser account exists.
 func (s *SuperuserService) HasSuperuser(ctx context.Context) (bool, error) {
 	var count int64
@@ -161,9 +176,13 @@ func (s *SuperuserService) Delete(ctx context.Context, id string) error {
 // Login authenticates a superuser and issues a JWT with role "superuser".
 func (s *SuperuserService) Login(ctx context.Context, req models.LoginRequest) (*models.AuthResponse, error) {
 	email := strings.ToLower(strings.TrimSpace(req.Email))
+	if email == "" {
+		email = strings.ToLower(strings.TrimSpace(req.Identity))
+	}
 
 	var u models.User
 	u.Role = "superuser"
+	u.CollectionName = "_superusers"
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, email, password_hash, created_at, updated_at
 		FROM _superusers WHERE email = $1`, email,
@@ -181,11 +200,39 @@ func (s *SuperuserService) Login(ctx context.Context, req models.LoginRequest) (
 		return nil, ErrInvalidCredentials
 	}
 
+	u.Created = u.CreatedAt
+	u.Updated = u.UpdatedAt
 	token, err := s.auth.GenerateToken(u)
 	if err != nil {
 		return nil, err
 	}
-	return &models.AuthResponse{Token: token, User: u}, nil
+	rec := u
+	return &models.AuthResponse{Token: token, User: u, Record: &rec}, nil
+}
+
+// Refresh re-issues a JWT for an active superuser session.
+func (s *SuperuserService) Refresh(ctx context.Context, id string) (*models.AuthResponse, error) {
+	var u models.User
+	u.Role = "superuser"
+	u.CollectionName = "_superusers"
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, email, created_at, updated_at
+		FROM _superusers WHERE id::text = $1`, id,
+	).Scan(&u.ID, &u.Email, &u.CreatedAt, &u.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrInvalidToken
+	}
+	if err != nil {
+		return nil, err
+	}
+	u.Created = u.CreatedAt
+	u.Updated = u.UpdatedAt
+	token, err := s.auth.GenerateToken(u)
+	if err != nil {
+		return nil, err
+	}
+	rec := u
+	return &models.AuthResponse{Token: token, User: u, Record: &rec}, nil
 }
 
 // Update updates a superuser's email and optionally resets their password.
@@ -208,7 +255,7 @@ func (s *SuperuserService) Update(ctx context.Context, id string, email, newPass
 		}
 		err = s.pool.QueryRow(ctx, `
 			UPDATE _superusers
-			SET email = $2, password_hash = $3, updated_at = NOW()
+			SET email = $2, password_hash = $3, session_version = session_version + 1, updated_at = NOW()
 			WHERE id = $1
 			RETURNING id, email, created_at, updated_at`,
 			id, email, hash,

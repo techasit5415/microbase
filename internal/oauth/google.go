@@ -29,8 +29,8 @@ func NewGoogleProvider(clientID, clientSecret, redirectURL string) *GoogleProvid
 	}
 }
 
-func (g *GoogleProvider) AuthURL(state string) string {
-	return g.cfg.AuthCodeURL(state, oauth2.AccessTypeOffline)
+func (g *GoogleProvider) AuthURL(state string, opts ...oauth2.AuthCodeOption) string {
+	return g.cfg.AuthCodeURL(state, append(opts, oauth2.AccessTypeOffline)...)
 }
 
 func (g *GoogleProvider) AuthURLWithPKCE(state, codeVerifier string) string {
@@ -40,14 +40,14 @@ func (g *GoogleProvider) AuthURLWithPKCE(state, codeVerifier string) string {
 	return g.cfg.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.S256ChallengeOption(codeVerifier))
 }
 
-func (g *GoogleProvider) ExchangeUser(ctx context.Context, code string) (*ExternalUser, error) {
-	return g.ExchangeUserWithPKCE(ctx, code, "")
+func (g *GoogleProvider) ExchangeUserWithPKCE(ctx context.Context, code, codeVerifier string) (*ExternalUser, error) {
+	return g.ExchangeUser(ctx, code, codeVerifier, "")
 }
 
-func (g *GoogleProvider) ExchangeUserWithPKCE(ctx context.Context, code, codeVerifier string) (*ExternalUser, error) {
+func (g *GoogleProvider) ExchangeUser(ctx context.Context, code, verifier, nonce string) (*ExternalUser, error) {
 	var opts []oauth2.AuthCodeOption
-	if codeVerifier != "" {
-		opts = append(opts, oauth2.VerifierOption(codeVerifier))
+	if verifier != "" {
+		opts = append(opts, oauth2.VerifierOption(verifier))
 	}
 	token, err := g.cfg.Exchange(ctx, code, opts...)
 	if err != nil {
@@ -60,7 +60,7 @@ func (g *GoogleProvider) ExchangeUserWithPKCE(ctx context.Context, code, codeVer
 	}
 	req.Header.Set("Authorization", "Bearer "+token.AccessToken)
 
-	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("google userinfo request: %w", err)
 	}
@@ -91,5 +91,6 @@ func (g *GoogleProvider) ExchangeUserWithPKCE(ctx context.Context, code, codeVer
 		ProviderUserID: profile.Sub,
 		Email:          profile.Email,
 		EmailVerified:  &verified,
+		AccessToken:    token.AccessToken,
 	}, nil
 }

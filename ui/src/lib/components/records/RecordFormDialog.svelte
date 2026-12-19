@@ -40,6 +40,14 @@
 	import { toast } from '#lib/stores/toast.svelte.ts';
 	import { buildAndValidateRecordPayload } from '#lib/validation/validators.ts';
 
+	function safeFileHref(value: string): string | undefined {
+		try {
+			const url = new URL(value, window.location.origin);
+			if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
+			return url.href;
+		} catch { return undefined; }
+	}
+
 	interface Props {
 		open: boolean;
 		collection: Collection;

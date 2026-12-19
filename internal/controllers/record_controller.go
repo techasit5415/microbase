@@ -3,8 +3,10 @@ package controllers
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -13,17 +15,24 @@ import (
 	"github.com/techasit5415/microbase/internal/models"
 	"github.com/techasit5415/microbase/internal/response"
 	"github.com/techasit5415/microbase/internal/services"
+	"github.com/techasit5415/microbase/internal/storage"
 )
 
 // RecordController handles dynamic CRUD and search endpoints for collection records.
 type RecordController struct {
 	service     *services.RecordService
 	collections *services.CollectionService
+	storage     *storage.SwitchableStorage
 }
 
 // NewRecordController constructs a RecordController.
 func NewRecordController(svc *services.RecordService, colSvc *services.CollectionService) *RecordController {
 	return &RecordController{service: svc, collections: colSvc}
+}
+
+// SetStorage attaches SwitchableStorage so Create/Update can handle PocketBase-style multipart/form-data file uploads.
+func (h *RecordController) SetStorage(store *storage.SwitchableStorage) {
+	h.storage = store
 }
 
 // List handles GET /api/collections/:name/records.
@@ -107,38 +116,50 @@ func decodeBoundedJSONRecord(c echo.Context, dst *models.Record) error {
 
 var errRecordPayloadTooLarge = errors.New("record payload exceeds 4MB limit")
 
-// Create handles POST /api/collections/:name/records.
+// Create handles POST /api/collections/:name/records (JSON or multipart/form-data).
 func (h *RecordController) Create(c echo.Context) error {
-	var data models.Record
-	if err := decodeBoundedJSONRecord(c, &data); err != nil {
-		if errors.Is(err, errRecordPayloadTooLarge) {
-			return response.Error(c, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", err.Error())
-		}
-		return response.Error(c, http.StatusBadRequest, "INVALID_JSON", "invalid request body")
+	data, uploadedKeys, status, code, msg := h.decodeRecordPayload(c, "create")
+	if status != 0 {
+		return response.Error(c, status, code, msg)
 	}
 
-	rec, err := h.service.Create(c.Request().Context(), c.Param("name"), data, middlewares.GetAuthClaims(c))
+	claims := middlewares.GetAuthClaims(c)
+	rec, err := h.service.Create(c.Request().Context(), c.Param("name"), data, claims)
 	if err != nil {
+		for _, k := range uploadedKeys {
+			_ = h.storage.Delete(c.Request().Context(), k)
+		}
 		return handleRecordError(c, err)
 	}
-	return response.Created(c, h.maskHidden(c, rec))
+	if exp := c.QueryParam("expand"); exp != "" {
+		if col, colErr := h.collections.GetByName(c.Request().Context(), c.Param("name")); colErr == nil {
+			h.service.ExpandRecords(c.Request().Context(), col, []models.Record{rec}, exp, claims)
+		}
+	}
+	return response.Created(c, projectFields(h.maskHidden(c, rec), c.QueryParam("fields")))
 }
 
-// Update handles PATCH /api/collections/:name/records/:id.
+// Update handles PATCH /api/collections/:name/records/:id (JSON or multipart/form-data).
 func (h *RecordController) Update(c echo.Context) error {
 	id := c.Param("id")
 
-	var data models.Record
-	if err := decodeBoundedJSONRecord(c, &data); err != nil {
-		if errors.Is(err, errRecordPayloadTooLarge) {
-			return response.Error(c, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", err.Error())
-		}
-		return response.Error(c, http.StatusBadRequest, "INVALID_JSON", "invalid request body")
+	data, uploadedKeys, status, code, msg := h.decodeRecordPayload(c, "update")
+	if status != 0 {
+		return response.Error(c, status, code, msg)
 	}
 
-	rec, err := h.service.Update(c.Request().Context(), c.Param("name"), id, data, middlewares.GetAuthClaims(c))
+	claims := middlewares.GetAuthClaims(c)
+	rec, err := h.service.Update(c.Request().Context(), c.Param("name"), id, data, claims)
 	if err != nil {
+		for _, k := range uploadedKeys {
+			_ = h.storage.Delete(c.Request().Context(), k)
+		}
 		return handleRecordError(c, err)
+	}
+	if exp := c.QueryParam("expand"); exp != "" {
+		if col, colErr := h.collections.GetByName(c.Request().Context(), c.Param("name")); colErr == nil {
+			h.service.ExpandRecords(c.Request().Context(), col, []models.Record{rec}, exp, claims)
+		}
 	}
 	return response.OK(c, projectFields(h.maskHidden(c, rec), c.QueryParam("fields")))
 }
@@ -155,6 +176,143 @@ func (h *RecordController) Atomic(c echo.Context) error {
 		return handleRecordError(c, err)
 	}
 	return response.OK(c, projectFields(h.maskHidden(c, rec), c.QueryParam("fields")))
+}
+
+func (h *RecordController) decodeRecordPayload(c echo.Context, action string) (models.Record, []string, int, string, string) {
+	ct := strings.ToLower(strings.TrimSpace(c.Request().Header.Get("Content-Type")))
+	if !strings.HasPrefix(ct, "multipart/form-data") {
+		var data models.Record
+		if err := decodeBoundedJSONRecord(c, &data); err != nil {
+			if errors.Is(err, errRecordPayloadTooLarge) {
+				return nil, nil, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", err.Error()
+			}
+			return nil, nil, http.StatusBadRequest, "INVALID_JSON", "invalid request body"
+		}
+		return data, nil, 0, "", ""
+	}
+	if h.storage == nil {
+		return nil, nil, http.StatusInternalServerError, "STORAGE_UNAVAILABLE", "file storage not configured"
+	}
+	col, err := h.collections.GetByName(c.Request().Context(), c.Param("name"))
+	if err != nil {
+		return nil, nil, http.StatusNotFound, "COLLECTION_NOT_FOUND", "collection not found"
+	}
+	// Pre-check static access rule BEFORE writing any uploaded files to disk/S3.
+	claims := middlewares.GetAuthClaims(c)
+	if _, _, _, ruleErr := services.CompileAPIRule(col, action, claims, nil, 1); errors.Is(ruleErr, services.ErrForbidden) {
+		return nil, nil, http.StatusForbidden, "FORBIDDEN", "access denied by collection api rules"
+	}
+	form, err := c.MultipartForm()
+	if err != nil {
+		return nil, nil, http.StatusBadRequest, "INVALID_MULTIPART", "failed to parse multipart form"
+	}
+
+	fieldMap := make(map[string]models.FieldDef, len(col.Fields))
+	for _, f := range col.Fields {
+		fieldMap[f.Name] = f
+	}
+
+	data := make(models.Record)
+	for k, vals := range form.Value {
+		if len(vals) == 0 {
+			continue
+		}
+		f, known := fieldMap[k]
+		if len(vals) > 1 {
+			data[k] = vals
+			continue
+		}
+		raw := vals[0]
+		if known {
+			switch f.Type {
+			case "bool", "boolean":
+				data[k] = strings.EqualFold(raw, "true") || raw == "1"
+				continue
+			case "number", "float":
+				if n, parseErr := strconv.ParseFloat(raw, 64); parseErr == nil {
+					data[k] = n
+					continue
+				}
+			case "integer", "int":
+				if n, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil {
+					data[k] = n
+					continue
+				}
+			case "json":
+				var parsed any
+				if json.Unmarshal([]byte(raw), &parsed) == nil {
+					data[k] = parsed
+					continue
+				}
+			}
+		}
+		if (strings.HasPrefix(raw, "[") && strings.HasSuffix(raw, "]")) || (strings.HasPrefix(raw, "{") && strings.HasSuffix(raw, "}")) {
+			var parsed any
+			if json.Unmarshal([]byte(raw), &parsed) == nil {
+				data[k] = parsed
+				continue
+			}
+		}
+		data[k] = raw
+	}
+
+	var uploadedKeys []string
+	cleanupUploaded := func() {
+		for _, k := range uploadedKeys {
+			_ = h.storage.Delete(c.Request().Context(), k)
+		}
+	}
+
+	for fieldName, headers := range form.File {
+		f, ok := fieldMap[fieldName]
+		if !ok || f.Type != "file" {
+			cleanupUploaded()
+			return nil, nil, http.StatusBadRequest, "INVALID_FILE_FIELD", fmt.Sprintf("field %q is not a file field", fieldName)
+		}
+		savedNames := make([]string, 0, len(headers))
+		for _, fh := range headers {
+			if fh.Size > maxUploadBytes {
+				cleanupUploaded()
+				return nil, nil, http.StatusRequestEntityTooLarge, "FILE_TOO_LARGE", "file exceeds 20MB limit"
+			}
+			src, openErr := fh.Open()
+			if openErr != nil {
+				cleanupUploaded()
+				return nil, nil, http.StatusInternalServerError, "INTERNAL_ERROR", openErr.Error()
+			}
+			rawBytes, readErr := io.ReadAll(io.LimitReader(src, maxUploadBytes+1))
+			src.Close()
+			if readErr != nil {
+				cleanupUploaded()
+				return nil, nil, http.StatusInternalServerError, "INTERNAL_ERROR", readErr.Error()
+			}
+			if int64(len(rawBytes)) > maxUploadBytes {
+				cleanupUploaded()
+				return nil, nil, http.StatusRequestEntityTooLarge, "FILE_TOO_LARGE", "file exceeds 20MB limit"
+			}
+			contentType := fh.Header.Get("Content-Type")
+			if contentType == "" {
+				contentType = http.DetectContentType(rawBytes)
+			}
+			safeName := filepath.Base(fh.Filename)
+			if safeName == "." || safeName == "/" || safeName == "" {
+				safeName = "file"
+			}
+			storedName := fmt.Sprintf("%s_%s", randomHex(8), safeName)
+			if saveErr := h.storage.Save(c.Request().Context(), storedName, contentType, rawBytes); saveErr != nil {
+				cleanupUploaded()
+				return nil, nil, http.StatusInternalServerError, "STORAGE_ERROR", saveErr.Error()
+			}
+			uploadedKeys = append(uploadedKeys, storedName)
+			savedNames = append(savedNames, storedName)
+		}
+		if len(savedNames) == 1 && f.MaxSelect <= 1 {
+			data[fieldName] = savedNames[0]
+		} else if len(savedNames) > 0 {
+			data[fieldName] = savedNames
+		}
+	}
+	return data, uploadedKeys, 0, "", ""
 }
 
 // Delete handles DELETE /api/collections/:name/records/:id.

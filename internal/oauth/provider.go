@@ -3,24 +3,25 @@ package oauth
 import (
 	"context"
 	"fmt"
+	"golang.org/x/oauth2"
 )
 
 // ProviderConfig holds persisted settings for an OAuth2/OIDC or Custom IAM provider.
 type ProviderConfig struct {
-	Name         string            `json:"name"`
-	DisplayName  string            `json:"display_name"`
-	Enabled      bool              `json:"enabled"`
-	ClientID     string            `json:"client_id"`
-	ClientSecret string            `json:"client_secret,omitempty"`
-	HasSecret    bool              `json:"has_secret"`
-	IssuerURL    string            `json:"issuer_url,omitempty"`
-	AuthURL      string            `json:"auth_url,omitempty"`
-	TokenURL     string            `json:"token_url,omitempty"`
-	UserInfoURL  string            `json:"userinfo_url,omitempty"`
-	ProfileAPIURL string            `json:"profile_api_url,omitempty"`
-	ProfileAPIKey string            `json:"profile_api_key,omitempty"`
-	HasAPIKey     bool              `json:"has_api_key"`
-	Scopes       string            `json:"scopes,omitempty"`
+	Name          string              `json:"name"`
+	DisplayName   string              `json:"display_name"`
+	Enabled       bool                `json:"enabled"`
+	ClientID      string              `json:"client_id"`
+	ClientSecret  string              `json:"client_secret,omitempty"`
+	HasSecret     bool                `json:"has_secret"`
+	IssuerURL     string              `json:"issuer_url,omitempty"`
+	AuthURL       string              `json:"auth_url,omitempty"`
+	TokenURL      string              `json:"token_url,omitempty"`
+	UserInfoURL   string              `json:"userinfo_url,omitempty"`
+	ProfileAPIURL string              `json:"profile_api_url,omitempty"`
+	ProfileAPIKey string              `json:"profile_api_key,omitempty"`
+	HasAPIKey     bool                `json:"has_api_key"`
+	Scopes        string              `json:"scopes,omitempty"`
 	FieldMapping  map[string]string   `json:"field_mapping,omitempty"`
 	AllowedClaims map[string][]string `json:"allowed_claims,omitempty"`
 }
@@ -31,14 +32,15 @@ type ExternalUser struct {
 	ProviderUserID string
 	Email          string
 	EmailVerified  *bool
+	AccessToken    string
 	ExtraFields    map[string]any
 	RawClaims      map[string]any
 }
 
 // Provider defines the contract implemented by Google, Discord, and Generic OIDC / Custom IAM.
 type Provider interface {
-	AuthURL(state string) string
-	ExchangeUser(ctx context.Context, code string) (*ExternalUser, error)
+	AuthURL(state string, opts ...oauth2.AuthCodeOption) string
+	ExchangeUser(ctx context.Context, code string, verifier, nonce string) (*ExternalUser, error)
 }
 
 // PKCEProvider optionally extends Provider with RFC 7636 S256 PKCE code challenge / verifier support.

@@ -12,6 +12,7 @@
 
 	let form = $state<AppSettingsData>(JSON.parse(JSON.stringify(appSettings.data)));
 	let proxyHeadersText = $state((appSettings.data.trusted_proxy.headers ?? []).join(', '));
+	let proxyCIDRsText = $state((appSettings.data.trusted_proxy.cidrs ?? []).join(', '));
 	let superuserIPsText = $state((appSettings.data.superuser_ips.allowed_ips ?? []).join(', '));
 	let rateLimitEnabled = $state<boolean | null>(null);
 	let openAccordion = $state<'appearance' | 'batch' | 'proxy' | 'ratelimit' | 'ips' | null>(null);
@@ -22,6 +23,7 @@
 	function syncFromStore() {
 		form = JSON.parse(JSON.stringify(appSettings.data));
 		proxyHeadersText = (form.trusted_proxy.headers ?? []).join(', ');
+		proxyCIDRsText = (form.trusted_proxy.cidrs ?? []).join(', ');
 		superuserIPsText = (form.superuser_ips.allowed_ips ?? []).join(', ');
 	}
 
@@ -48,6 +50,7 @@
 				.split(',')
 				.map((s) => s.trim())
 				.filter(Boolean);
+			form.trusted_proxy.cidrs = proxyCIDRsText.split(',').map((s) => s.trim()).filter(Boolean);
 			form.superuser_ips.allowed_ips = superuserIPsText
 				.split(',')
 				.map((s) => s.trim())
@@ -213,6 +216,10 @@
 					<div class="rounded-[5px] bg-secondary/75 px-3 py-2">
 						<label for="proxy-hdrs" class="mb-0.5 block text-xs text-muted-foreground">Trusted headers (comma-separated, checked in order)</label>
 						<input id="proxy-hdrs" type="text" bind:value={proxyHeadersText} placeholder="CF-Connecting-IP, X-Forwarded-For, X-Real-IP" class="w-full bg-transparent font-mono text-xs outline-none" />
+					</div>
+					<div class="rounded-[5px] bg-secondary/75 px-3 py-2">
+						<label for="proxy-cidrs" class="mb-0.5 block text-xs text-muted-foreground">Trusted proxy IP addresses or CIDRs (comma-separated)</label>
+						<input id="proxy-cidrs" type="text" bind:value={proxyCIDRsText} placeholder="127.0.0.1, 10.0.0.0/24" class="w-full bg-transparent font-mono text-xs outline-none" />
 					</div>
 				</div>
 			{/if}

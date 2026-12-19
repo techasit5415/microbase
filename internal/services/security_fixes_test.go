@@ -68,6 +68,9 @@ func TestVisibleRecordEnforcesEmailVisibility(t *testing.T) {
 	if outOwner["email"] != "alice@example.com" {
 		t.Fatalf("expected owner to see own email")
 	}
+	if _, ok := VisibleRecord(col, &AuthClaims{Collection: "other", RecordID: "10"}, recHidden)["email"]; ok {
+		t.Fatal("different collection saw private email")
+	}
 
 	// Superuser can see email
 	outSuper := VisibleRecord(col, &AuthClaims{UserID: "1", Role: "superuser"}, recHidden)
@@ -79,6 +82,19 @@ func TestVisibleRecordEnforcesEmailVisibility(t *testing.T) {
 	outPub := VisibleRecord(col, &AuthClaims{UserID: "99", Role: "user"}, recPublic)
 	if outPub["email"] != "alice@example.com" {
 		t.Fatalf("expected public email visible when email_visibility=true")
+	}
+}
+
+func TestQueryCannotFilterHiddenAuthFields(t *testing.T) {
+	col := &models.Collection{Name: "accounts", Type: "auth", Fields: []models.FieldDef{{Name: "secret", Type: "text", Hidden: true}}, APIRules: map[string]string{"list": "public"}}
+	allowed := allowedFieldMap(col)
+	delete(allowed, "secret")
+	delete(allowed, "email")
+	for _, filter := range []string{`secret = "x"`, `email = "x"`, `@request.auth.secret = "x"`} {
+		_, _, _, err := buildWhereClause(col, models.ListOptions{FilterExpr: filter}, allowed)
+		if err == nil {
+			t.Errorf("filter %q accepted", filter)
+		}
 	}
 }
 
@@ -152,11 +168,11 @@ func TestBuildPGToolCommandUsesEnvNotArgs(t *testing.T) {
 func TestEncryptDecryptSecretAtRest(t *testing.T) {
 	defer SetEncryptionKey("")
 
-	// Without key, plaintext passes through unchanged
+	// New secrets must never be stored as plaintext without a key.
 	SetEncryptionKey("")
 	plain, err := EncryptSecret("my-smtp-pass")
-	if err != nil || plain != "my-smtp-pass" {
-		t.Fatalf("expected passthrough without key, got %q err=%v", plain, err)
+	if err != ErrEncryptionKeyRequired || plain != "" {
+		t.Fatalf("expected missing key error, got %q err=%v", plain, err)
 	}
 
 	// With key, secret is encrypted with enc:v1: prefix and decrypts back identically

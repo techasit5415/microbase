@@ -201,7 +201,7 @@ func PruneOldBackups(backupDir string, maxKeep int) int {
 			continue
 		}
 		name := e.Name()
-		if strings.HasPrefix(name, "microbase_") && strings.HasSuffix(strings.ToLower(name), ".sql") {
+		if strings.HasPrefix(name, "microbase_") && (strings.HasSuffix(strings.ToLower(name), ".sql") || strings.HasSuffix(strings.ToLower(name), ".dump")) {
 			files = append(files, name)
 		}
 	}
@@ -475,9 +475,9 @@ func CreateSQLBackup(ctx context.Context, databaseURL, backupDir string) (string
 	if err != nil {
 		return "", 0, err
 	}
-	name := fmt.Sprintf("microbase_%s.sql", time.Now().Format("20060102_150405"))
+	name := fmt.Sprintf("microbase_%s.dump", time.Now().Format("20060102_150405"))
 	outPath := filepath.Join(backupDir, name)
-	cmd := BuildPGToolCommand(ctx, pgDumpBin, databaseURL, "--schema=public", "--clean", "--if-exists", "--no-owner", "--no-privileges", "-f", outPath)
+	cmd := BuildPGToolCommand(ctx, pgDumpBin, databaseURL, "--format=custom", "--schema=public", "--no-owner", "--no-privileges", "-f", outPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		_ = os.Remove(outPath)
 		return "", 0, fmt.Errorf("pg_dump failed: %v (%s)", err, strings.TrimSpace(string(out)))

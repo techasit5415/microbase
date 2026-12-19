@@ -68,7 +68,15 @@ func TestRequireSuperuserGuard(t *testing.T) {
 
 func TestFileTokenCannotAuthenticateAdmin(t *testing.T) {
 	authSvc := services.NewAuthService(nil, "test-secret-key-12345")
-	token, err := authSvc.GenerateFileToken(&services.AuthClaims{UserID: "1", Role: "superuser"})
+	accessToken, err := authSvc.GenerateToken(models.User{ID: "1", Role: "superuser"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, err := authSvc.ParseToken(accessToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := authSvc.GenerateFileToken(claims)
 	if err != nil {
 		t.Fatal(err)
 	}

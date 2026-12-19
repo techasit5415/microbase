@@ -46,6 +46,13 @@ func NewOIDCProvider(ctx context.Context, pc ProviderConfig, redirectURL string)
 	authURL := strings.TrimSpace(pc.AuthURL)
 	tokenURL := strings.TrimSpace(pc.TokenURL)
 	userInfoURL := strings.TrimSpace(pc.UserInfoURL)
+	if strings.TrimSpace(pc.IssuerURL) != "" {
+		provider, err := gooidc.NewProvider(ctx, strings.TrimSpace(pc.IssuerURL))
+		if err != nil {
+			return nil, fmt.Errorf("oidc discovery failed: %w", err)
+		}
+		verifier = provider.Verifier(&gooidc.Config{ClientID: pc.ClientID})
+	}
 	if authURL != "" && tokenURL != "" {
 		endpoint = oauth2.Endpoint{
 			AuthURL:  authURL,
@@ -87,8 +94,8 @@ func NewOIDCProvider(ctx context.Context, pc ProviderConfig, redirectURL string)
 	}, nil
 }
 
-func (o *OIDCProvider) AuthURL(state string) string {
-	return o.cfg.AuthCodeURL(state)
+func (o *OIDCProvider) AuthURL(state string, opts ...oauth2.AuthCodeOption) string {
+	return o.cfg.AuthCodeURL(state, opts...)
 }
 
 func (o *OIDCProvider) AuthURLWithPKCE(state, codeVerifier string) string {
@@ -98,14 +105,14 @@ func (o *OIDCProvider) AuthURLWithPKCE(state, codeVerifier string) string {
 	return o.cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(codeVerifier))
 }
 
-func (o *OIDCProvider) ExchangeUser(ctx context.Context, code string) (*ExternalUser, error) {
-	return o.ExchangeUserWithPKCE(ctx, code, "")
+func (o *OIDCProvider) ExchangeUserWithPKCE(ctx context.Context, code, codeVerifier string) (*ExternalUser, error) {
+	return o.ExchangeUser(ctx, code, codeVerifier, "")
 }
 
-func (o *OIDCProvider) ExchangeUserWithPKCE(ctx context.Context, code, codeVerifier string) (*ExternalUser, error) {
+func (o *OIDCProvider) ExchangeUser(ctx context.Context, code, verifier, nonce string) (*ExternalUser, error) {
 	var opts []oauth2.AuthCodeOption
-	if codeVerifier != "" {
-		opts = append(opts, oauth2.VerifierOption(codeVerifier))
+	if verifier != "" {
+		opts = append(opts, oauth2.VerifierOption(verifier))
 	}
 	token, err := o.cfg.Exchange(ctx, code, opts...)
 	if err != nil {
@@ -123,6 +130,9 @@ func (o *OIDCProvider) ExchangeUserWithPKCE(ctx context.Context, code, codeVerif
 			if verifyErr != nil {
 				return nil, fmt.Errorf("oidc id_token verification failed: %w", verifyErr)
 			}
+			if nonce != "" && idToken.Nonce != nonce {
+				return nil, fmt.Errorf("oidc nonce mismatch")
+			}
 			if claimErr := idToken.Claims(&claimsMap); claimErr != nil {
 				return nil, fmt.Errorf("oidc id_token claims decode failed: %w", claimErr)
 			}
@@ -130,19 +140,12 @@ func (o *OIDCProvider) ExchangeUserWithPKCE(ctx context.Context, code, codeVerif
 				claimsMap["sub"] = idToken.Subject
 			}
 		} else {
-			for k, v := range decodeJWTPayload(rawIDToken) {
-				claimsMap[k] = v
-			}
+			return nil, fmt.Errorf("oidc id_token received without a configured verifier")
 		}
 	}
 
 	// 1b. Also inspect access_token JWT payload and token response extras for user_id / sub
 	//     (needed to interpolate placeholders like /users/{user_id}).
-	for k, v := range decodeJWTPayload(token.AccessToken) {
-		if _, exists := claimsMap[k]; !exists {
-			claimsMap[k] = v
-		}
-	}
 	for _, key := range []string{"user_id", "sub", "student_id", "id", "email"} {
 		if _, exists := claimsMap[key]; !exists {
 			if v := token.Extra(key); v != nil && valueToString(v) != "" {
@@ -250,6 +253,7 @@ func (o *OIDCProvider) ExchangeUserWithPKCE(ctx context.Context, code, codeVerif
 		ProviderUserID: sub,
 		Email:          email,
 		EmailVerified:  emailVerified,
+		AccessToken:    token.AccessToken,
 		ExtraFields:    extra,
 		RawClaims:      claimsMap,
 	}, nil

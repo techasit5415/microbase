@@ -151,7 +151,7 @@ func ParseFilterToSQL(expr string, allowed map[string]models.FieldDef, claims *A
 // Supports column identifiers, relation traversal (rel.field, rel1.rel2.id), @request.auth.*, @request.body.* (:isset/:changed),
 // @now, &&, ||, (), and =, !=, >, >=, <, <=, ~, !~, ?=, ?!=, ?~, ?!~, ?>, ?>=, ?<, ?<=.
 func ParseFilterToSQLWithBody(expr string, allowed map[string]models.FieldDef, claims *AuthClaims, body map[string]any, startArgIdx int) (string, []any, int, error) {
-	return ParseFilterToSQLForTable("", expr, allowed, claims, body, startArgIdx)
+	return parseFilterInternal("", expr, allowed, claims, body, startArgIdx, true)
 }
 
 // ParseAPIRuleFilterToSQL compiles an admin-authored collection API rule expression into parameterized PostgreSQL SQL.

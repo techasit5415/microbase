@@ -83,3 +83,44 @@ func runSuperuserCLI(args []string) {
 	}
 	fmt.Printf("Superuser %q upserted successfully.\n", email)
 }
+
+func runGenCLI(args []string) {
+	if len(args) == 0 || args[0] != "types" {
+		fmt.Fprintln(os.Stderr, "Usage: microbase gen types [--config microbase.conf] [--db url]")
+		os.Exit(1)
+	}
+	fs := flag.NewFlagSet("gen types", flag.ExitOnError)
+	configPath := fs.String("config", "", "Path to microbase.conf")
+	configPathShort := fs.String("c", "", "Path to microbase.conf")
+	dbURL := fs.String("db", "", "PostgreSQL DATABASE_URL")
+	_ = fs.Parse(args[1:])
+
+	cfgPath := *configPath
+	if cfgPath == "" {
+		cfgPath = *configPathShort
+	}
+	cfg := config.LoadFrom(cfgPath)
+	if *dbURL != "" {
+		cfg.DatabaseURL = *dbURL
+	}
+	if cfg.DatabaseURL == "" {
+		fmt.Fprintln(os.Stderr, "error: DATABASE_URL is required")
+		os.Exit(1)
+	}
+
+	ctx := context.Background()
+	pool, err := database.Connect(ctx, cfg.DatabaseURL)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "postgresql connection failed: %v\n", err)
+		os.Exit(1)
+	}
+	defer pool.Close()
+
+	colSvc := services.NewCollectionService(pool, nil)
+	cols, err := colSvc.List(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "list collections failed: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Print(services.GenerateTypeScriptTypes(cols))
+}

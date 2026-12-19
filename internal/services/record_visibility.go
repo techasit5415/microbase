@@ -30,6 +30,21 @@ func VisibleRecord(col *models.Collection, claims *AuthClaims, rec models.Record
 			}
 		}
 	}
+	// PocketBase-compatible aliases so SDK clients reading record.created/updated/collectionName work seamlessly.
+	if out["created_at"] != nil && out["created"] == nil {
+		out["created"] = out["created_at"]
+	}
+	if out["updated_at"] != nil && out["updated"] == nil {
+		out["updated"] = out["updated_at"]
+	}
+	if col != nil {
+		if out["collectionName"] == nil {
+			out["collectionName"] = col.Name
+		}
+		if col.ID != 0 && out["collectionId"] == nil {
+			out["collectionId"] = fmt.Sprint(col.ID)
+		}
+	}
 	return out
 }
 

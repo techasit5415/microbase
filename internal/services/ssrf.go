@@ -21,7 +21,9 @@ func isBlockedSSRFIP(ip net.IP) bool {
 	if ip == nil {
 		return true
 	}
-	return ip.IsLoopback() ||
+	_, cgnat, _ := net.ParseCIDR("100.64.0.0/10")
+	_, nat64, _ := net.ParseCIDR("64:ff9b::/96")
+	return cgnat.Contains(ip) || nat64.Contains(ip) || ip.IsLoopback() ||
 		ip.IsPrivate() ||
 		ip.IsLinkLocalUnicast() ||
 		ip.IsLinkLocalMulticast() ||

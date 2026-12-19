@@ -107,7 +107,11 @@ func TestPocketBaseCompatRouteAndHooks(t *testing.T) {
 	eng.RegisterRoutes(ec, func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
 			if email := c.Request().Header.Get("X-Test-Auth"); email != "" {
-				c.Set("auth_claims", map[string]any{"record_id": "u_123", "collection": "users", "email": email, "role": "user"})
+				collection := c.Request().Header.Get("X-Test-Collection")
+				if collection == "" {
+					collection = "users"
+				}
+				c.Set("auth_claims", map[string]any{"record_id": "u_123", "collection": collection, "email": email, "role": "user"})
 			}
 			return next(c)
 		}
@@ -119,6 +123,14 @@ func TestPocketBaseCompatRouteAndHooks(t *testing.T) {
 	ec.ServeHTTP(rec1, req1)
 	if rec1.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 when unauthenticated, got %d: %s", rec1.Code, rec1.Body.String())
+	}
+	wrong := httptest.NewRequest(http.MethodPost, "/api/booking/reserve", strings.NewReader(`{}`))
+	wrong.Header.Set("X-Test-Auth", "alice@example.com")
+	wrong.Header.Set("X-Test-Collection", "other")
+	wrongRec := httptest.NewRecorder()
+	ec.ServeHTTP(wrongRec, wrong)
+	if wrongRec.Code != http.StatusForbidden {
+		t.Fatalf("wrong collection accepted: %d", wrongRec.Code)
 	}
 
 	// 2. Authenticated but missing room_id -> 400 BadRequestError

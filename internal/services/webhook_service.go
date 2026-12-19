@@ -193,9 +193,12 @@ func (s *WebhookService) Update(ctx context.Context, id int64, in CreateWebhookI
 		return nil, fmt.Errorf("%w: collection, event, and valid http(s) url required", ErrInvalidInput)
 	}
 
-	var curTok, curSec string
-	if err := s.pool.QueryRow(ctx, `SELECT auth_token, secret FROM _webhooks WHERE id = $1`, id).Scan(&curTok, &curSec); err != nil {
+	var curTok, curSec, curURL string
+	if err := s.pool.QueryRow(ctx, `SELECT auth_token, secret, url FROM _webhooks WHERE id = $1`, id).Scan(&curTok, &curSec, &curURL); err != nil {
 		return nil, ErrRecordNotFound
+	}
+	if curURL != targetURL {
+		curTok, curSec = "", ""
 	}
 	encToken := curTok
 	if strings.TrimSpace(in.AuthToken) != "" {

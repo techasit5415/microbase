@@ -430,8 +430,8 @@ func (h *OpsController) UploadBackup(c echo.Context) error {
 		return response.Error(c, http.StatusBadRequest, "MISSING_FILE", "form field 'file' is required")
 	}
 	safe := filepath.Base(fh.Filename)
-	if !strings.HasSuffix(strings.ToLower(safe), ".sql") {
-		return response.Error(c, http.StatusBadRequest, "INVALID_FILE", "only .sql backup files are supported")
+	if !strings.HasSuffix(strings.ToLower(safe), ".dump") {
+		return response.Error(c, http.StatusBadRequest, "INVALID_FILE", "only PostgreSQL custom-format .dump files are supported")
 	}
 	src, err := fh.Open()
 	if err != nil {
@@ -445,6 +445,9 @@ func (h *OpsController) UploadBackup(c echo.Context) error {
 	}
 	if len(data) > maxBackupUploadBytes {
 		return response.Error(c, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "backup file exceeds 100MB upload limit")
+	}
+	if len(data) < 5 || string(data[:5]) != "PGDMP" {
+		return response.Error(c, http.StatusBadRequest, "INVALID_FILE", "invalid PostgreSQL custom archive")
 	}
 	if err := os.WriteFile(filepath.Join(h.backupDir, safe), data, 0o600); err != nil {
 		return response.Error(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
@@ -798,6 +801,48 @@ func stripVectorExtensionToTemp(srcPath string) (string, error) {
 
 // RestoreBackup handles POST /api/backups/:name/restore using psql.
 func (h *OpsController) RestoreBackup(c echo.Context) error {
+	safe := filepath.Base(c.Param("name"))
+	if !strings.HasSuffix(strings.ToLower(safe), ".dump") {
+		return response.Error(c, http.StatusBadRequest, "RESTORE_REJECTED", "only PostgreSQL custom-format backups can be restored")
+	}
+	full := filepath.Join(h.backupDir, safe)
+	f, err := os.Open(full)
+	if err != nil {
+		return response.Error(c, http.StatusNotFound, "NOT_FOUND", "backup not found")
+	}
+	var magic [5]byte
+	_, err = io.ReadFull(f, magic[:])
+	_ = f.Close()
+	if err != nil || string(magic[:]) != "PGDMP" {
+		return response.Error(c, http.StatusBadRequest, "RESTORE_REJECTED", "invalid PostgreSQL custom archive")
+	}
+	if h.databaseURL == "" {
+		return response.Error(c, http.StatusBadRequest, "NO_DATABASE", "DATABASE_URL is not configured")
+	}
+	tool, err := services.FindPostgresTool("pg_restore")
+	if err != nil {
+		return response.Error(c, http.StatusInternalServerError, "RESTORE_FAILED", "pg_restore not available")
+	}
+	ctx := c.Request().Context()
+	dbURL, err := url.Parse(h.databaseURL)
+	if err != nil || strings.Trim(dbURL.Path, "/") == "" {
+		return response.Error(c, http.StatusBadRequest, "NO_DATABASE", "invalid database URL")
+	}
+	cmd := buildPGToolCommand(ctx, tool, h.databaseURL, "--single-transaction", "--exit-on-error", "--clean", "--if-exists", "--no-owner", "--no-privileges", "--dbname", strings.TrimPrefix(dbURL.Path, "/"), full)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return response.Error(c, http.StatusBadRequest, "RESTORE_FAILED", fmt.Sprintf("restore failed: %s", strings.TrimSpace(string(out))))
+	}
+	services.LoadAppSettingsFromDB(ctx, h.pool)
+	middlewares.LoadRateLimitConfigFromDB(ctx, h.pool)
+	middlewares.LoadLogSettingsFromDB(ctx, h.pool)
+	if h.onRestore != nil {
+		h.onRestore(ctx)
+	}
+	return response.OK(c, map[string]any{"restored": safe})
+}
+
+// restoreLegacySQL is retained for compatibility tests but is never exposed as an HTTP handler.
+func (h *OpsController) restoreLegacySQL(c echo.Context) error {
 	safe := filepath.Base(c.Param("name"))
 	full := filepath.Join(h.backupDir, safe)
 	if _, err := os.Stat(full); os.IsNotExist(err) {

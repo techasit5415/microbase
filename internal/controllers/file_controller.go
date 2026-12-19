@@ -14,6 +14,7 @@ import (
 	"image/png"
 	"io"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -117,6 +118,7 @@ func (h *FileController) Serve(c echo.Context) error {
 	c.Response().Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
 	c.Response().Header().Set("X-Content-Type-Options", "nosniff")
 	c.Response().Header().Set("Content-Disposition", "attachment")
+	c.Response().Header().Set("Cache-Control", "private, no-store")
 	safeName := filepath.Base(c.Param("filename"))
 	if safeName == "." || safeName == "/" || safeName == "" {
 		return response.Error(c, http.StatusBadRequest, "INVALID_FILENAME", "invalid filename")
@@ -127,24 +129,36 @@ func (h *FileController) Serve(c echo.Context) error {
 	// decide whether access control applies.
 	var callerClaims *services.AuthClaims
 	fileTok := strings.TrimSpace(c.QueryParam("token"))
+	claims := middlewares.GetAuthClaims(c)
 	if fileTok != "" && h.auth != nil {
-		claims, err := h.auth.ValidateFileTokenWithContext(c.Request().Context(), fileTok)
+		validated, err := h.auth.ValidateFileTokenWithContext(c.Request().Context(), fileTok)
 		if err != nil {
 			return response.Error(c, http.StatusForbidden, "INVALID_FILE_TOKEN", "invalid or expired file token")
 		}
-		callerClaims = claims
-	} else if h.auth == nil {
+		callerClaims = validated
+	} else if h.auth == nil || claims == nil {
 		return response.Error(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication or valid file token required")
 	} else {
-		callerClaims = middlewares.GetAuthClaims(c)
-		if callerClaims == nil {
-			return response.Error(c, http.StatusUnauthorized, "UNAUTHORIZED", "authentication or valid file token required")
-		}
+		callerClaims = claims
+	}
+
+	if callerClaims.Role == "superuser" && !services.IsSuperuserIPAllowed(services.RealClientIP(c)) {
+		return response.Error(c, http.StatusForbidden, "IP_NOT_ALLOWED", "superuser access is restricted")
 	}
 
 	// Enforce record-level BOLA / View API rules when the file is referenced by any collection record.
 	if err := h.authorizeFileRecordAccess(c.Request().Context(), safeName, c.Param("collection"), c.Param("recordId"), callerClaims); err != nil {
 		return response.Error(c, http.StatusForbidden, "FORBIDDEN", "access denied by record view api rule")
+	}
+	if collection, recordID := c.Param("collection"), c.Param("recordId"); collection != "" && recordID != "" && h.records != nil && h.collections != nil {
+		col, err := h.collections.GetByName(c.Request().Context(), collection)
+		if err != nil {
+			return response.Error(c, http.StatusNotFound, "FILE_NOT_FOUND", "file not found")
+		}
+		record, err := h.records.GetByID(c.Request().Context(), collection, recordID, callerClaims)
+		if err != nil || !recordReferencesFile(col, record, safeName, callerClaims) {
+			return response.Error(c, http.StatusNotFound, "FILE_NOT_FOUND", "file not found")
+		}
 	}
 
 	thumbSpec := strings.TrimSpace(c.QueryParam("thumb"))
@@ -188,6 +202,39 @@ func (h *FileController) Serve(c echo.Context) error {
 	return c.Stream(http.StatusOK, contentType, rc)
 }
 
+func recordReferencesFile(col *models.Collection, record models.Record, filename string, claims *services.AuthClaims) bool {
+	var matches func(any) bool
+	matches = func(value any) bool {
+		switch v := value.(type) {
+		case string:
+			if v == filename {
+				return true
+			}
+			u, err := url.Parse(v)
+			return err == nil && u.Scheme == "" && u.Host == "" && u.Path == "/api/files/"+filename
+		case []any:
+			for _, item := range v {
+				if matches(item) {
+					return true
+				}
+			}
+		case []string:
+			for _, item := range v {
+				if matches(item) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, field := range col.Fields {
+		if field.Type == "file" && (!field.Hidden || claims.Role == "superuser") && matches(record[field.Name]) {
+			return true
+		}
+	}
+	return false
+}
+
 // allowedThumbDims limits on-the-fly thumbnail generation to safe preset dimensions to prevent CPU/disk exhaustion.
 var allowedThumbDims = map[int]bool{
 	0: true, 32: true, 48: true, 50: true, 64: true, 80: true, 100: true,
@@ -225,7 +272,7 @@ func resizeImageMode(r io.Reader, targetW, targetH int, mode string) ([]byte, st
 		return nil, "", false
 	}
 	// Pre-check image dimensions via DecodeConfig before full decode to prevent decompression bomb OOM (MED-05).
-	const maxSourcePixels = 25_000_000 // 25 MP ceiling
+	const maxSourcePixels = 20_000_000 // 20 MP ceiling
 	cfg, _, cfgErr := image.DecodeConfig(bytes.NewReader(raw))
 	if cfgErr != nil || cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > maxSourcePixels {
 		return nil, "", false

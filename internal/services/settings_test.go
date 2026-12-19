@@ -20,7 +20,7 @@ func TestIPRestrictionsAndProxyHeaders(t *testing.T) {
 	if IsSuperuserIPAllowed("10.0.0.1") {
 		t.Fatal("unlisted IP allowed")
 	}
-	s.TrustedProxy = TrustedProxySettings{Enabled: true, Headers: []string{"", "X-Real-IP"}}
+	s.TrustedProxy = TrustedProxySettings{Enabled: true, Headers: []string{"", "X-Real-IP"}, TrustedCIDRs: []string{"127.0.0.1/32", "10.0.0.1/32"}}
 	SetCachedAppSettings(s)
 	e := echo.New()
 	req := httptest.NewRequest("GET", "/", nil)

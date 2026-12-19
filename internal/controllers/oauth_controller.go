@@ -8,18 +8,27 @@ import (
 	"strings"
 
 	"github.com/labstack/echo/v4"
+	"github.com/techasit5415/microbase/internal/models"
 	"github.com/techasit5415/microbase/internal/response"
 	"github.com/techasit5415/microbase/internal/services"
 )
 
 // OAuthController handles OAuth2/OIDC provider configuration and login flows.
 type OAuthController struct {
-	service *services.OAuthService
+	service     *services.OAuthService
+	collections *services.CollectionService
+	records     *services.RecordService
 }
 
 // NewOAuthController constructs an OAuthController.
 func NewOAuthController(svc *services.OAuthService) *OAuthController {
 	return &OAuthController{service: svc}
+}
+
+// SetCollectionServices attaches CollectionService and RecordService for PocketBase-compatible collection OAuth endpoints.
+func (h *OAuthController) SetCollectionServices(colSvc *services.CollectionService, recSvc *services.RecordService) {
+	h.collections = colSvc
+	h.records = recSvc
 }
 
 // AuthMethods handles GET /api/auth/methods.
@@ -120,6 +129,62 @@ func (h *OAuthController) Exchange(c echo.Context) error {
 		return response.Error(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
 	}
 	return response.OK(c, authRes)
+}
+
+// CollectionAuthMethods handles PocketBase-compatible GET /api/collections/:name/auth-methods.
+func (h *OAuthController) CollectionAuthMethods(c echo.Context) error {
+	if h.collections == nil {
+		return response.Error(c, http.StatusInternalServerError, "INTERNAL_ERROR", "collection service not configured")
+	}
+	col, err := h.collections.GetByName(c.Request().Context(), c.Param("name"))
+	if err != nil {
+		return response.Error(c, http.StatusNotFound, "COLLECTION_NOT_FOUND", "collection not found")
+	}
+	res, err := h.service.CollectionAuthMethods(c.Request().Context(), col)
+	if errors.Is(err, services.ErrInvalidInput) {
+		return response.Error(c, http.StatusBadRequest, "INVALID_REQUEST", err.Error())
+	}
+	if err != nil {
+		return response.Error(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+	}
+	return response.OK(c, res)
+}
+
+// AuthWithOAuth2 handles PocketBase-compatible POST /api/collections/:name/auth-with-oauth2.
+func (h *OAuthController) AuthWithOAuth2(c echo.Context) error {
+	if h.collections == nil {
+		return response.Error(c, http.StatusInternalServerError, "INTERNAL_ERROR", "collection service not configured")
+	}
+	col, err := h.collections.GetByName(c.Request().Context(), c.Param("name"))
+	if err != nil {
+		return response.Error(c, http.StatusNotFound, "COLLECTION_NOT_FOUND", "collection not found")
+	}
+	var req services.PBAuthWithOAuth2Request
+	if err := c.Bind(&req); err != nil {
+		return response.Error(c, http.StatusBadRequest, "INVALID_JSON", "invalid request body")
+	}
+	res, err := h.service.AuthWithOAuth2Code(c.Request().Context(), col, req)
+	if errors.Is(err, services.ErrInvalidInput) {
+		return response.Error(c, http.StatusBadRequest, "INVALID_REQUEST", err.Error())
+	}
+	if errors.Is(err, services.ErrProviderNotFound) {
+		return response.Error(c, http.StatusNotFound, "NOT_FOUND", "oauth provider not found")
+	}
+	if errors.Is(err, services.ErrForbidden) {
+		return response.Error(c, http.StatusForbidden, "FORBIDDEN", err.Error())
+	}
+	if err != nil {
+		return response.Error(c, http.StatusBadGateway, "OAUTH_FAILED", err.Error())
+	}
+	if exp := c.QueryParam("expand"); exp != "" && h.records != nil && res.Record != nil {
+		recID := fmt.Sprint(res.Record["id"])
+		claims := &services.AuthClaims{Collection: col.Name, RecordID: recID, Email: res.Meta.Email, Role: "user"}
+		h.records.ExpandRecords(c.Request().Context(), col, []models.Record{res.Record}, exp, claims)
+	}
+	if fields := c.QueryParam("fields"); fields != "" && res.Record != nil {
+		res.Record = projectFields(res.Record, fields)
+	}
+	return response.OK(c, res)
 }
 
 func buildCallbackURL(c echo.Context, provider string) string {

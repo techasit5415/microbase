@@ -64,6 +64,13 @@ func setAdminSessionCookie(c echo.Context, token string) {
 }
 
 func (h *SuperuserController) Logout(c echo.Context) error {
+	claims := middlewares.GetAuthClaims(c)
+	if claims == nil || claims.Role != "superuser" {
+		return response.Error(c, http.StatusUnauthorized, "UNAUTHORIZED", "superuser authentication required")
+	}
+	if err := h.service.RevokeSessions(c.Request().Context(), claims.UserID); err != nil {
+		return response.Error(c, http.StatusInternalServerError, "INTERNAL_ERROR", "failed to revoke sessions")
+	}
 	c.SetCookie(&http.Cookie{
 		Name:     middlewares.AdminSessionCookieName,
 		Value:    "",
@@ -158,6 +165,19 @@ func (h *SuperuserController) Login(c echo.Context) error {
 		return response.Error(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
 	}
 	services.RecordAuthOrigin("_superusers", res.User.ID, c.RealIP(), c.Request().UserAgent())
+	setAdminSessionCookie(c, res.Token)
+	return response.OK(c, res)
+}
+
+func (h *SuperuserController) Refresh(c echo.Context) error {
+	claims := middlewares.GetAuthClaims(c)
+	if claims == nil || claims.Role != "superuser" {
+		return response.Error(c, http.StatusUnauthorized, "UNAUTHORIZED", "superuser authentication required")
+	}
+	res, err := h.service.Refresh(c.Request().Context(), claims.UserID)
+	if err != nil {
+		return response.Error(c, http.StatusUnauthorized, "UNAUTHORIZED", "superuser session invalid")
+	}
 	setAdminSessionCookie(c, res.Token)
 	return response.OK(c, res)
 }

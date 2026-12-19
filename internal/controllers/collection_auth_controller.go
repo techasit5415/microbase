@@ -28,6 +28,7 @@ func NewCollectionAuthController(pool *pgxpool.Pool, colSvc *services.Collection
 	return &CollectionAuthController{pool: pool, collections: colSvc, auth: authSvc}
 }
 
+// SetRecordService attaches RecordService so auth-with-password, register, and auth-refresh can validate file references and expand relations.
 func (h *CollectionAuthController) SetRecordService(recSvc *services.RecordService) {
 	h.records = recSvc
 }
@@ -239,7 +240,11 @@ func (h *CollectionAuthController) AuthWithPassword(c echo.Context) error {
 		return response.Error(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
 	}
 	ownerClaims := &services.AuthClaims{RecordID: fmt.Sprint(rec["id"]), Collection: col.Name, Email: email, Role: "user"}
-	return response.OK(c, map[string]any{"token": token, "record": services.VisibleRecord(col, ownerClaims, rec)})
+	if exp := c.QueryParam("expand"); exp != "" && h.records != nil {
+		h.records.ExpandRecords(c.Request().Context(), col, []models.Record{rec}, exp, ownerClaims)
+	}
+	visible := projectFields(services.VisibleRecord(col, ownerClaims, rec), c.QueryParam("fields"))
+	return response.OK(c, map[string]any{"token": token, "record": visible})
 }
 
 // AuthRefresh handles POST /api/collections/:name/auth-refresh.
@@ -255,10 +260,25 @@ func (h *CollectionAuthController) AuthRefresh(c echo.Context) error {
 	if claims.Collection != col.Name || claims.RecordID == "" || col.Type != "auth" {
 		return response.Error(c, http.StatusUnauthorized, "UNAUTHORIZED", "invalid collection session")
 	}
-	var email string
-	if err := h.pool.QueryRow(c.Request().Context(), fmt.Sprintf(`SELECT email FROM "%s" WHERE id::text = $1`, authTableName(col)), claims.RecordID).Scan(&email); err != nil {
+	rows, err := h.pool.Query(c.Request().Context(), fmt.Sprintf(`SELECT * FROM "%s" WHERE id::text = $1`, authTableName(col)), claims.RecordID)
+	if err != nil {
+		return response.Error(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+	}
+	defer rows.Close()
+	if !rows.Next() {
 		return response.Error(c, http.StatusUnauthorized, "UNAUTHORIZED", "account not found")
 	}
+	descs := rows.FieldDescriptions()
+	vals, _ := rows.Values()
+	rec := make(models.Record, len(descs))
+	for i, fd := range descs {
+		name := string(fd.Name)
+		if name == "password_hash" || name == "token_key" {
+			continue
+		}
+		rec[name] = vals[i]
+	}
+	email := fmt.Sprint(rec["email"])
 	claims.Email, claims.Role = email, "user"
 	idStr := claims.RecordID
 	if idStr == "" {
@@ -268,5 +288,15 @@ func (h *CollectionAuthController) AuthRefresh(c echo.Context) error {
 	if err != nil {
 		return response.Error(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
 	}
-	return response.OK(c, map[string]any{"token": token, "collection": col.Name, "id": idStr, "email": claims.Email})
+	if exp := c.QueryParam("expand"); exp != "" && h.records != nil {
+		h.records.ExpandRecords(c.Request().Context(), col, []models.Record{rec}, exp, claims)
+	}
+	visible := projectFields(services.VisibleRecord(col, claims, rec), c.QueryParam("fields"))
+	return response.OK(c, map[string]any{
+		"token":      token,
+		"record":     visible,
+		"collection": col.Name,
+		"id":         idStr,
+		"email":      claims.Email,
+	})
 }

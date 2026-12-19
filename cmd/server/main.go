@@ -21,6 +21,7 @@ Commands:
   update               Check or self-update binary from GitHub Releases
   superuser upsert     Create or reset a superuser account from CLI
   migrate              Run file-based database migrations (up|down|status|create|snapshot)
+  gen types            Generate TypeScript interfaces from PostgreSQL collections
   version              Print version and exit
 
 Global / Serve Flags:
@@ -96,6 +97,8 @@ func main() {
 		runSuperuserCLI(cmdArgs)
 	case "migrate":
 		runMigrateCLI(cmdArgs)
+	case "gen":
+		runGenCLI(cmdArgs)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n\n", cmd)
 		printUsage()

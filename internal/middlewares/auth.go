@@ -24,6 +24,9 @@ func extractToken(c echo.Context) (string, bool) {
 	if apiKey := strings.TrimSpace(c.Request().Header.Get("X-API-Key")); apiKey != "" {
 		return apiKey, false
 	}
+	if apiKey := strings.TrimSpace(c.Request().Header.Get("apikey")); apiKey != "" {
+		return apiKey, false
+	}
 	header := c.Request().Header.Get("Authorization")
 	if strings.HasPrefix(header, "Bearer ") {
 		return strings.TrimSpace(strings.TrimPrefix(header, "Bearer ")), false

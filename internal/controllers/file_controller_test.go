@@ -40,7 +40,7 @@ func TestFileUploadDownload(t *testing.T) {
 	// Downloads always require a session or file token; simulate an authenticated session.
 	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
-			c.Set("auth_claims", &services.AuthClaims{RecordID: "u1", Collection: "users", Email: "u@test.com", Role: "user"})
+			c.Set("auth_claims", &services.AuthClaims{UserID: "u1", Email: "u@test.com", Role: "superuser"})
 			return next(c)
 		}
 	})

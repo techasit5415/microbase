@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"golang.org/x/oauth2"
 	"net/url"
 	"os"
 	"strings"
@@ -66,6 +67,8 @@ type AuthMethodsResponse struct {
 }
 
 type oauthStatePayload struct {
+	Verifier       string `json:"verifier"`
+	Nonce          string `json:"nonce"`
 	Provider       string `json:"provider"`
 	RedirectTo     string `json:"redirect_to,omitempty"`
 	AuthCollection string `json:"auth_collection"`
@@ -170,6 +173,11 @@ func (s *OAuthService) ListProviders(ctx context.Context) ([]oauth.ProviderConfi
 
 // UpdateProvider persists provider configuration without exposing or wiping existing secrets.
 func (s *OAuthService) UpdateProvider(ctx context.Context, name string, req UpdateProviderRequest) (*oauth.ProviderConfig, error) {
+	if s.cfg != nil {
+		if override, ok := s.cfg.OAuthOverrides[name]; ok && override.Managed {
+			return nil, fmt.Errorf("%w: provider is managed by configuration", ErrForbidden)
+		}
+	}
 	var p oauth.ProviderConfig
 	var secret, apiKey string
 	var rawMap, rawAllowed []byte
@@ -204,13 +212,13 @@ func (s *OAuthService) UpdateProvider(ctx context.Context, name string, req Upda
 		SET display_name = CASE WHEN $12 <> '' THEN $12 ELSE display_name END,
 			enabled = $2,
 			client_id = $3,
-			client_secret = CASE WHEN $15 THEN '' WHEN $4 <> '' THEN $4 ELSE client_secret END,
+			client_secret = CASE WHEN $4 <> '' THEN $4 WHEN $15 OR issuer_url <> $5 OR auth_url <> $6 OR token_url <> $7 OR client_id <> $3 THEN '' ELSE client_secret END,
 			issuer_url = $5,
 			auth_url = $6,
 			token_url = $7,
 			userinfo_url = $8,
 			profile_api_url = $13,
-			profile_api_key = CASE WHEN $16 THEN '' WHEN $14 <> '' THEN $14 ELSE profile_api_key END,
+			profile_api_key = CASE WHEN $14 <> '' THEN $14 WHEN $16 OR profile_api_url <> $13 OR userinfo_url <> $8 THEN '' ELSE profile_api_key END,
 			scopes = CASE WHEN $9 <> '' THEN $9 ELSE scopes END,
 			field_mapping = $10,
 			allowed_claims = $11,
@@ -313,8 +321,11 @@ func (s *OAuthService) StartAuth(ctx context.Context, providerName, callbackURL,
 	}
 
 	state := generateRandomHex(16)
-	verifier := oauth2Verifier()
+	verifier := oauth2.GenerateVerifier()
+	nonce := generateRandomHex(32)
 	payload, _ := json.Marshal(oauthStatePayload{
+		Verifier:       verifier,
+		Nonce:          nonce,
 		Provider:       providerName,
 		RedirectTo:     redirectTo,
 		AuthCollection: authCollection,
@@ -323,10 +334,7 @@ func (s *OAuthService) StartAuth(ctx context.Context, providerName, callbackURL,
 	if err := s.cache.Set(ctx, oauthStateKey(state), string(payload), oauthStateTTL); err != nil {
 		return "", fmt.Errorf("store oauth state: %w", err)
 	}
-	if pkceProv, ok := prov.(oauth.PKCEProvider); ok {
-		return pkceProv.AuthURLWithPKCE(state, verifier), nil
-	}
-	return prov.AuthURL(state), nil
+	return prov.AuthURL(state, oauth2.S256ChallengeOption(verifier), oauth2.SetAuthURLParam("nonce", nonce)), nil
 }
 
 // HandleCallback verifies CSRF state, signs in the user, and either returns JWT or issues a one-time code.
@@ -356,12 +364,14 @@ func (s *OAuthService) HandleCallback(ctx context.Context, providerName, code, s
 		return nil, err
 	}
 
-	var extUser *oauth.ExternalUser
-	if pkceProv, ok := prov.(oauth.PKCEProvider); ok && stateData.CodeVerifier != "" {
-		extUser, err = pkceProv.ExchangeUserWithPKCE(ctx, code, stateData.CodeVerifier)
-	} else {
-		extUser, err = prov.ExchangeUser(ctx, code)
+	verifier := stateData.Verifier
+	if verifier == "" {
+		verifier = stateData.CodeVerifier
 	}
+	if verifier == "" || stateData.Nonce == "" {
+		return nil, ErrInvalidState
+	}
+	extUser, err := prov.ExchangeUser(ctx, code, verifier, stateData.Nonce)
 	if err != nil {
 		return nil, err
 	}
@@ -529,6 +539,10 @@ func (s *OAuthService) findOrCreateUser(ctx context.Context, authCollection stri
 		}
 	}
 
+	// Existing accounts must be linked explicitly; an email claim alone is not proof of ownership.
+	if err == nil {
+		return nil, fmt.Errorf("%w: account linking requires existing authentication", ErrForbidden)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		newID := GenerateFromPattern("[a-z0-9]{15}")
 		newTokenKey := GenerateFromPattern("[a-zA-Z0-9]{50}")
@@ -538,7 +552,6 @@ func (s *OAuthService) findOrCreateUser(ctx context.Context, authCollection stri
 			err = tx.QueryRow(ctx, fmt.Sprintf(`
 				INSERT INTO "%s" (id, email, token_key)
 				VALUES ($1, $2, $3)
-				ON CONFLICT (email) DO UPDATE SET updated_at = NOW()
 				RETURNING id::text, email, COALESCE(password_hash, ''), 'user', created_at, updated_at`, authCollection),
 				newID, email, newTokenKey,
 			).Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Role, &user.CreatedAt, &user.UpdatedAt)
@@ -546,7 +559,6 @@ func (s *OAuthService) findOrCreateUser(ctx context.Context, authCollection stri
 			err = tx.QueryRow(ctx, fmt.Sprintf(`
 				INSERT INTO "%s" (id, email)
 				VALUES ($1, $2)
-				ON CONFLICT (email) DO UPDATE SET updated_at = NOW()
 				RETURNING id::text, email, COALESCE(password_hash, ''), 'user', created_at, updated_at`, authCollection),
 				newID, email,
 			).Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Role, &user.CreatedAt, &user.UpdatedAt)
@@ -556,14 +568,17 @@ func (s *OAuthService) findOrCreateUser(ctx context.Context, authCollection stri
 		return nil, fmt.Errorf("upsert oauth user: %w", err)
 	}
 
-	_, err = tx.Exec(ctx, `
+	tag, err := tx.Exec(ctx, `
 		INSERT INTO _oauth_accounts (user_id, provider, provider_user_id, auth_collection)
 		VALUES ($1, $2, $3, $4)
-		ON CONFLICT (provider, provider_user_id) DO UPDATE SET user_id = EXCLUDED.user_id, auth_collection = EXCLUDED.auth_collection`,
+		ON CONFLICT (provider, provider_user_id) DO NOTHING`,
 		user.ID, ext.Provider, ext.ProviderUserID, authCollection,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("link oauth account: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return nil, fmt.Errorf("%w: provider account already linked", ErrForbidden)
 	}
 
 	if err := tx.Commit(ctx); err != nil {

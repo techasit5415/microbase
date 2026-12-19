@@ -47,6 +47,9 @@ func buildWhereClause(
 		textCols := []string{`coalesce(CAST("id" AS TEXT), '')`}
 		seen := map[string]bool{"id": true}
 		if col.Type == "auth" {
+			seen["email"] = true
+		}
+		if col.Type == "auth" && claims != nil && claims.Role == "superuser" {
 			textCols = append(textCols, `coalesce("email", '')`)
 			seen["email"] = true
 		}
@@ -69,6 +72,17 @@ func buildWhereClause(
 	}
 
 	if strings.TrimSpace(opts.FilterExpr) != "" {
+		if claims == nil || claims.Role != "superuser" {
+			tokens, err := tokenizeFilter(opts.FilterExpr)
+			if err != nil {
+				return "", nil, 0, err
+			}
+			for _, tok := range tokens {
+				if isDynamicAuthPath(tok) {
+					return "", nil, 0, fmt.Errorf("%w: dynamic auth paths are not permitted in filters", ErrInvalidInput)
+				}
+			}
+		}
 		fSQL, fArgs, nextIdx, err := ParseFilterToSQLForTable(col.Name, opts.FilterExpr, queryAllowed, claims, nil, idx)
 		if err != nil {
 			return "", nil, 0, fmt.Errorf("%w: %v", ErrInvalidInput, err)

@@ -33,8 +33,8 @@ func NewDiscordProvider(clientID, clientSecret, redirectURL string) *DiscordProv
 	}
 }
 
-func (d *DiscordProvider) AuthURL(state string) string {
-	return d.cfg.AuthCodeURL(state)
+func (d *DiscordProvider) AuthURL(state string, opts ...oauth2.AuthCodeOption) string {
+	return d.cfg.AuthCodeURL(state, opts...)
 }
 
 func (d *DiscordProvider) AuthURLWithPKCE(state, codeVerifier string) string {
@@ -44,14 +44,14 @@ func (d *DiscordProvider) AuthURLWithPKCE(state, codeVerifier string) string {
 	return d.cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(codeVerifier))
 }
 
-func (d *DiscordProvider) ExchangeUser(ctx context.Context, code string) (*ExternalUser, error) {
-	return d.ExchangeUserWithPKCE(ctx, code, "")
+func (d *DiscordProvider) ExchangeUserWithPKCE(ctx context.Context, code, codeVerifier string) (*ExternalUser, error) {
+	return d.ExchangeUser(ctx, code, codeVerifier, "")
 }
 
-func (d *DiscordProvider) ExchangeUserWithPKCE(ctx context.Context, code, codeVerifier string) (*ExternalUser, error) {
+func (d *DiscordProvider) ExchangeUser(ctx context.Context, code, verifier, nonce string) (*ExternalUser, error) {
 	var opts []oauth2.AuthCodeOption
-	if codeVerifier != "" {
-		opts = append(opts, oauth2.VerifierOption(codeVerifier))
+	if verifier != "" {
+		opts = append(opts, oauth2.VerifierOption(verifier))
 	}
 	token, err := d.cfg.Exchange(ctx, code, opts...)
 	if err != nil {
@@ -64,7 +64,7 @@ func (d *DiscordProvider) ExchangeUserWithPKCE(ctx context.Context, code, codeVe
 	}
 	req.Header.Set("Authorization", "Bearer "+token.AccessToken)
 
-	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("discord userinfo request: %w", err)
 	}
@@ -95,5 +95,6 @@ func (d *DiscordProvider) ExchangeUserWithPKCE(ctx context.Context, code, codeVe
 		ProviderUserID: profile.ID,
 		Email:          profile.Email,
 		EmailVerified:  &verified,
+		AccessToken:    token.AccessToken,
 	}, nil
 }

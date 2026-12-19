@@ -31,9 +31,9 @@ func TestFieldTypeBoundaries(t *testing.T) {
 	}
 }
 func TestPaginationNormalization(t *testing.T) {
-	o := ListOptions{Page: -1, PerPage: 200}
+	o := ListOptions{Page: -1, PerPage: 1000}
 	o.Normalize()
-	if o.Page != 1 || o.PerPage != 100 || o.Offset() != 0 {
+	if o.Page != 1 || o.PerPage != 500 || o.Offset() != 0 {
 		t.Fatal(o)
 	}
 }

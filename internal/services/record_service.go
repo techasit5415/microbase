@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/mail"
 	"strconv"
 	"strings"
 	"time"
@@ -44,6 +45,16 @@ func (s *RecordService) List(ctx context.Context, colName string, opts models.Li
 	}
 	opts.Normalize()
 	allowed := allowedFieldMap(col)
+	if claims, _ := opts.AuthClaims.(*AuthClaims); claims == nil || claims.Role != "superuser" {
+		for _, f := range col.Fields {
+			if f.Hidden {
+				delete(allowed, f.Name)
+			}
+		}
+		if col.Type == "auth" {
+			delete(allowed, "email")
+		}
+	}
 
 	whereSQL, args, nextIdx, err := buildWhereClause(col, opts, allowed)
 	if err != nil {
@@ -399,6 +410,16 @@ func (s *RecordService) Update(ctx context.Context, colName string, rawID string
 	}
 
 	setClauses, args := make([]string, 0, len(data)+1), make([]any, 0, len(data)+1)
+	if col.Type == "auth" {
+		if value, supplied := data["email"]; supplied {
+			email, ok := value.(string)
+			addr, err := mail.ParseAddress(email)
+			if !ok || err != nil || addr.Address != email {
+				return nil, fmt.Errorf("%w: invalid email", ErrInvalidInput)
+			}
+			data["verified"] = false
+		}
+	}
 	idx := 1
 	for key, raw := range data {
 		field, ok := allowed[key]
