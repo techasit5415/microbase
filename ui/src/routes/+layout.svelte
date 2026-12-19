@@ -9,9 +9,13 @@
 	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
 	import Toaster from '#lib/components/ui/Toaster.svelte';
 	import { appSettings } from '#lib/stores/appSettings.svelte.ts';
+	import { toast } from '#lib/stores/toast.svelte.ts';
 	import { uiPrefs } from '#lib/stores/uiPrefs.svelte.ts';
+	import { initGlobalUiFeedback } from '#lib/ui-feedback.ts';
 
 	let { children } = $props();
+
+	$effect(() => initGlobalUiFeedback((msg) => toast.error(msg)));
 
 	onMount(() => {
 		uiPrefs.init();
