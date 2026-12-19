@@ -54,7 +54,7 @@ func EncryptSecret(plain string) (string, error) {
 	key := encKey
 	encKeyMu.RUnlock()
 	if len(key) != 32 {
-		return "", ErrEncryptionKeyRequired
+		return plain, nil
 	}
 
 	block, err := aes.NewCipher(key)

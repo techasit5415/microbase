@@ -430,8 +430,11 @@ func (h *OpsController) UploadBackup(c echo.Context) error {
 		return response.Error(c, http.StatusBadRequest, "MISSING_FILE", "form field 'file' is required")
 	}
 	safe := filepath.Base(fh.Filename)
-	if !strings.HasSuffix(strings.ToLower(safe), ".dump") {
-		return response.Error(c, http.StatusBadRequest, "INVALID_FILE", "only PostgreSQL custom-format .dump files are supported")
+	lowerSafe := strings.ToLower(safe)
+	isDump := strings.HasSuffix(lowerSafe, ".dump")
+	isSQL := strings.HasSuffix(lowerSafe, ".sql")
+	if !isDump && !isSQL {
+		return response.Error(c, http.StatusBadRequest, "INVALID_FILE", "only .sql or PostgreSQL custom-format .dump backup files are supported")
 	}
 	src, err := fh.Open()
 	if err != nil {
@@ -446,7 +449,7 @@ func (h *OpsController) UploadBackup(c echo.Context) error {
 	if len(data) > maxBackupUploadBytes {
 		return response.Error(c, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "backup file exceeds 100MB upload limit")
 	}
-	if len(data) < 5 || string(data[:5]) != "PGDMP" {
+	if isDump && (len(data) < 5 || string(data[:5]) != "PGDMP") {
 		return response.Error(c, http.StatusBadRequest, "INVALID_FILE", "invalid PostgreSQL custom archive")
 	}
 	if err := os.WriteFile(filepath.Join(h.backupDir, safe), data, 0o600); err != nil {
@@ -799,11 +802,15 @@ func stripVectorExtensionToTemp(srcPath string) (string, error) {
 	return outPath, nil
 }
 
-// RestoreBackup handles POST /api/backups/:name/restore using psql.
+// RestoreBackup handles POST /api/backups/:name/restore using pg_restore (.dump) or validated transactional psql (.sql).
 func (h *OpsController) RestoreBackup(c echo.Context) error {
 	safe := filepath.Base(c.Param("name"))
-	if !strings.HasSuffix(strings.ToLower(safe), ".dump") {
-		return response.Error(c, http.StatusBadRequest, "RESTORE_REJECTED", "only PostgreSQL custom-format backups can be restored")
+	lowerSafe := strings.ToLower(safe)
+	if strings.HasSuffix(lowerSafe, ".sql") {
+		return h.restoreLegacySQL(c)
+	}
+	if !strings.HasSuffix(lowerSafe, ".dump") {
+		return response.Error(c, http.StatusBadRequest, "RESTORE_REJECTED", "only .sql or PostgreSQL custom-format .dump backups can be restored")
 	}
 	full := filepath.Join(h.backupDir, safe)
 	f, err := os.Open(full)

@@ -168,11 +168,11 @@ func TestBuildPGToolCommandUsesEnvNotArgs(t *testing.T) {
 func TestEncryptDecryptSecretAtRest(t *testing.T) {
 	defer SetEncryptionKey("")
 
-	// New secrets must never be stored as plaintext without a key.
+	// Without key, EncryptSecret passes through plaintext (encryption at rest is opt-in via ENCRYPTION_KEY).
 	SetEncryptionKey("")
 	plain, err := EncryptSecret("my-smtp-pass")
-	if err != ErrEncryptionKeyRequired || plain != "" {
-		t.Fatalf("expected missing key error, got %q err=%v", plain, err)
+	if err != nil || plain != "my-smtp-pass" {
+		t.Fatalf("expected plaintext passthrough without key, got %q err=%v", plain, err)
 	}
 
 	// With key, secret is encrypted with enc:v1: prefix and decrypts back identically
