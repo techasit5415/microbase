@@ -539,10 +539,6 @@ func (s *OAuthService) findOrCreateUser(ctx context.Context, authCollection stri
 		}
 	}
 
-	// Existing accounts must be linked explicitly; an email claim alone is not proof of ownership.
-	if err == nil {
-		return nil, fmt.Errorf("%w: account linking requires existing authentication", ErrForbidden)
-	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		newID := GenerateFromPattern("[a-z0-9]{15}")
 		newTokenKey := GenerateFromPattern("[a-zA-Z0-9]{50}")
