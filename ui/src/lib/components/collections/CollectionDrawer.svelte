@@ -323,6 +323,7 @@
 	let nameInvalid = $state(false);
 	let queryInvalid = $state(false);
 	let shaking = $state(false);
+	let authOptionsRef = $state<{ savePendingProvider: () => Promise<boolean> } | null>(null);
 
 	function pulseShake() {
 		shaking = false;
@@ -430,6 +431,14 @@
 						on_update: f.type === 'autodate' ? Boolean(f.on_update) : undefined,
 						dimension: f.type === 'vector' ? Number(f.dimension || 768) : undefined
 					}));
+
+			if (authOptionsRef) {
+				const ok = await authOptionsRef.savePendingProvider();
+				if (!ok) {
+					saving = false;
+					return;
+				}
+			}
 
 			const result = editing
 				? await updateCollection(editing.name, cleanFields, apiRules, indexes, viewQuery)
@@ -935,7 +944,7 @@
 					{/each}
 				</div>
 			{:else if activeTab === 'options' && isAuth}
-				<AuthOptionsTab />
+				<AuthOptionsTab bind:this={authOptionsRef} />
 			{/if}
 
 			{#if errorMsg}

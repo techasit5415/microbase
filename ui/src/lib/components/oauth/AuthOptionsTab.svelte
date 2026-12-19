@@ -74,8 +74,8 @@
 		setTimeout(() => (copied = false), 1500);
 	}
 
-	async function saveProvider(nextEnabled?: boolean) {
-		if (!editingProvider) return;
+	async function saveProvider(nextEnabled?: boolean): Promise<boolean> {
+		if (!editingProvider) return true;
 		if (typeof nextEnabled === 'boolean') enabled = nextEnabled;
 		saving = true;
 		errorMsg = '';
@@ -109,11 +109,18 @@
 			clientSecret = '';
 			profileApiKey = '';
 			toast.success('OAuth provider saved');
+			return true;
 		} catch (err) {
 			errorMsg = err instanceof Error ? err.message : 'Failed to save provider';
+			return false;
 		} finally {
 			saving = false;
 		}
+	}
+
+	export async function savePendingProvider(): Promise<boolean> {
+		if (!editingProvider) return true;
+		return saveProvider();
 	}
 </script>
 
