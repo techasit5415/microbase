@@ -67,6 +67,9 @@ func BuildProvider(ctx context.Context, cfg ProviderConfig, redirectURL string) 
 	case "oidc":
 		return NewOIDCProvider(ctx, cfg, redirectURL)
 	default:
+		if cfg.IssuerURL != "" || (cfg.AuthURL != "" && cfg.TokenURL != "") {
+			return NewOIDCProvider(ctx, cfg, redirectURL)
+		}
 		return nil, fmt.Errorf("unsupported oauth provider %q", cfg.Name)
 	}
 }
